@@ -1,0 +1,50 @@
+apiVersion: velero.io/v1
+kind: Backup
+metadata:
+  name: adhoc-with-policy
+  namespace: velero
+spec:
+  includedNamespaces: [demo]
+  resourcePolicy:
+    kind: configmap
+    name: velero-volume-policy
+---
+apiVersion: velero.io/v1
+kind: Backup
+metadata:
+  name: adhoc-with-policy-capitalized-kind
+  namespace: velero
+spec:
+  includedNamespaces: [demo]
+  resourcePolicy:
+    kind: ConfigMap
+    name: velero-volume-policy
+---
+apiVersion: velero.io/v1
+kind: Backup
+metadata:
+  name: adhoc-no-policy
+  namespace: velero
+spec:
+  includedNamespaces: [demo]
+---
+apiVersion: velero.io/v1
+kind: Backup
+metadata:
+  name: adhoc-other-policy
+  namespace: velero
+spec:
+  includedNamespaces: [demo]
+  resourcePolicy:
+    kind: configmap
+    name: some-other-policy
+---
+apiVersion: velero.io/v1
+kind: Backup
+metadata:
+  name: scheduled-no-policy
+  namespace: velero
+  labels:
+    velero.io/schedule-name: velero-daily-backup
+spec:
+  includedNamespaces: ["*"]

@@ -1,0 +1,52 @@
+apiVersion: policies.kyverno.io/v1
+kind: ValidatingPolicy
+metadata:
+  name: disallow-latest-tag
+  annotations:
+    # Wave -1: applied before the wave-0 prune of the legacy ClusterPolicy
+    # objects in the #2077 cutover, so enforcement never lapses.
+    argocd.argoproj.io/sync-wave: "-1"
+    policies.kyverno.io/title: Disallow Latest Tag
+    policies.kyverno.io/category: Best Practices
+    policies.kyverno.io/severity: medium
+    policies.kyverno.io/description: >-
+      Images using the :latest tag or no tag at all make it impossible to
+      determine which version is running. Require explicit image tags.
+spec:
+  validationActions: [Deny]
+  failurePolicy: Fail
+  # Pod-controller variants, matching the legacy ClusterPolicy's autogen
+  # (Deployment, StatefulSet, DaemonSet, ReplicaSet, Job, CronJob). Kyverno
+  # rewrites object.spec/object.metadata to the pod template for them, and
+  # drops autogen entirely if matchConstraints gains an objectSelector or
+  # excludeResourceRules, so label/annotation exclusions belong in
+  # matchConditions.
+  autogen:
+    podControllers:
+      controllers: [deployments, statefulsets, daemonsets, replicasets, jobs, cronjobs]
+  evaluation:
+    background:
+      enabled: true
+  matchConstraints:
+    namespaceSelector:
+      matchExpressions:
+        - key: kubernetes.io/metadata.name
+          operator: NotIn
+          values: [kube-system, kyverno]
+    resourceRules:
+      - apiGroups: [""]
+        apiVersions: [v1]
+        operations: [CREATE, UPDATE]
+        resources: [pods]
+  # One validation per legacy rule, in the legacy order, so the CI fixtures
+  # (.github/kyverno/violating) can name each one by index. "Has a tag" is the
+  # legacy `*:*` pattern: the reference contains a colon anywhere.
+  validations:
+    - expression: "object.spec.containers.all(c, c.image.contains(':'))"
+      message: "An image tag is required and must not be ':latest'. Use a specific version tag."
+    - expression: "object.spec.containers.all(c, !c.image.endsWith(':latest'))"
+      message: "The ':latest' tag is not allowed. Use a specific version tag."
+    - expression: "object.spec.?initContainers.orValue([]).all(c, c.image.contains(':'))"
+      message: "Init container image tags are required. Use a specific version tag."
+    - expression: "object.spec.?initContainers.orValue([]).all(c, !c.image.endsWith(':latest'))"
+      message: "Init container ':latest' tag is not allowed. Use a specific version tag."

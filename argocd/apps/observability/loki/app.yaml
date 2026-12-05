@@ -1,0 +1,6 @@
+name: loki
+namespace: observability
+helmRepo: https://grafana.github.io/helm-charts
+chart: loki
+version: 7.7.0
+valuesPath: argocd/observability/loki/values/microk8s.yaml

@@ -1,0 +1,143 @@
+---
+# Omi pendant recordings and transcripts live at
+# 192.0.2.4:/volume1/data/microk8s/omi, in the journal privacy tier: the
+# `omi` namespace writes, reader-agent (`agent-reader`) reads, nothing else may
+# see them (docs/plans/omi-pendant-capture.md).
+#
+# NFS needs two guards where the iCloud mirror's hostPath needed one, and the
+# CEL policy types need each in its own policy (a ValidatingPolicy gets
+# pod-controller autogen only when it matches pods alone):
+#
+# 1. omi-nfs-guard: PersistentVolumes. A PV is applied by ArgoCD with
+#    cluster-admin, so a copied reader PV with another claimRef.namespace
+#    would hand that namespace the recordings, with git review as the only
+#    gate. Same shape as icloud-mirror-pv-guard, matching spec.nfs.path.
+# 2. omi-nfs-guard-pods: inline pod volumes. `volumes[].nfs` needs no PV at
+#    all, and the kubelet performs the mount on the host, so Calico egress
+#    policy never sees it.
+#
+# Paths treated as reaching omi: the omi directory and anything below it, its
+# parents, and any path with `.`/`..` segments or `//`, which the NAS would
+# normalise. One parent cannot be denied yet: five media apps (bazarr, lidarr,
+# radarr, readarr, sonarr) mount the whole /volume1/data share (#2108). The
+# second pod validation confines that share-root mount to the media namespace
+# until #2108 narrows those mounts. Those apps run as uid 568, and the omi
+# directory is 0750 10001:10001, so they cannot enter it (tested 2026-11-18);
+# a root container with that mount could.
+apiVersion: policies.kyverno.io/v1
+kind: ValidatingPolicy
+metadata:
+  name: omi-nfs-guard
+  annotations:
+    # Wave -1: applied before the wave-0 prune of the legacy ClusterPolicy
+    # objects in the #2077 cutover, so enforcement never lapses.
+    argocd.argoproj.io/sync-wave: "-1"
+    policies.kyverno.io/title: Omi NFS Share Guard (PersistentVolumes)
+    policies.kyverno.io/category: Pod Security
+    policies.kyverno.io/severity: high
+    policies.kyverno.io/description: >-
+      The omi directory (192.0.2.4:/volume1/data/microk8s/omi) holds the
+      owner's pendant recordings and transcripts. A PersistentVolume on it
+      must be pre-bound to the omi namespace (writer) or agent-reader
+      (reader, ReadOnlyMany only). No PersistentVolume may point at a parent
+      of it or at a path with dot segments or a doubled slash.
+spec:
+  validationActions: [Deny]
+  failurePolicy: Fail
+  # Background scan of existing PVs, reported in PolicyReports. It needs the
+  # reports controller's PersistentVolume read (kyverno values,
+  # reportsController.rbac.clusterRole.extraResources, #2168). Without that
+  # grant Kyverno marks the policy not ready (RBACPermissionsGranted) and
+  # ArgoCD reports the app Degraded (incident-2026-11-23); admission
+  # enforcement does not depend on it.
+  evaluation:
+    background:
+      enabled: true
+  matchConstraints:
+    resourceRules:
+      - apiGroups: [""]
+        apiVersions: [v1]
+        operations: [CREATE, UPDATE]
+        resources: [persistentvolumes]
+  variables:
+    - name: path
+      expression: "object.spec.?nfs.?path.orValue('')"
+    - name: onOmi
+      expression: "variables.path.matches('^/volume1/data/microk8s/omi(/.*)?$')"
+    - name: claimNamespace
+      expression: "object.spec.?claimRef.?namespace.orValue('')"
+  validations:
+    - expression: "!variables.onOmi || variables.claimNamespace in ['omi', 'agent-reader']"
+      message: >-
+        A PersistentVolume on the omi directory (/volume1/data/microk8s/omi) must carry a
+        claimRef whose namespace is omi (writer) or agent-reader (reader).
+    - expression: >-
+        !variables.onOmi || variables.claimNamespace == 'omi' ||
+        (object.spec.?accessModes.orValue([]) == ['ReadOnlyMany'] &&
+         object.spec.?claimRef.?name.orValue('') == 'omi-readonly')
+      message: >-
+        A reader PersistentVolume on the omi directory must declare accessModes
+        [ReadOnlyMany] and nothing else, and be pre-bound to the omi-readonly
+        claim, the one ValidatingPolicy/omi-readonly forces read-only; only the
+        omi namespace may hold a writable PV on it.
+    - expression: "!variables.path.matches('^/(volume1(/data(/microk8s)?)?/?)?$|(^|/)[.][.]?(/|$)|//')"
+      message: >-
+        An nfs PersistentVolume may not point at /, /volume1, /volume1/data,
+        /volume1/data/microk8s, or a path with dot segments or a doubled
+        slash: each of those can reach the omi directory.
+---
+apiVersion: policies.kyverno.io/v1
+kind: ValidatingPolicy
+metadata:
+  name: omi-nfs-guard-pods
+  annotations:
+    # Wave -1: applied before the wave-0 prune of the legacy ClusterPolicy
+    # objects in the #2077 cutover, so enforcement never lapses.
+    argocd.argoproj.io/sync-wave: "-1"
+    policies.kyverno.io/title: Omi NFS Share Guard (inline pod volumes)
+    policies.kyverno.io/category: Pod Security
+    policies.kyverno.io/severity: high
+    policies.kyverno.io/description: >-
+      No pod may mount the omi directory, /, /volume1, /volume1/data/microk8s
+      or a path with dot segments or a doubled slash as an inline nfs volume;
+      and only the media namespace may mount the /volume1/data share root
+      inline (#2108). See omi-nfs-guard for the PersistentVolume half.
+spec:
+  validationActions: [Deny]
+  failurePolicy: Fail
+  # Pod-controller variants, matching the legacy ClusterPolicy's autogen
+  # (Deployment, StatefulSet, DaemonSet, ReplicaSet, Job, CronJob). Kyverno
+  # rewrites object.spec/object.metadata to the pod template for them, and
+  # drops autogen entirely if matchConstraints gains an objectSelector or
+  # excludeResourceRules, so label/annotation exclusions belong in
+  # matchConditions.
+  autogen:
+    podControllers:
+      controllers: [deployments, statefulsets, daemonsets, replicasets, jobs, cronjobs]
+  evaluation:
+    background:
+      enabled: true
+  matchConstraints:
+    resourceRules:
+      - apiGroups: [""]
+        apiVersions: [v1]
+        operations: [CREATE, UPDATE]
+        resources: [pods]
+  validations:
+    - expression: >-
+        object.spec.?volumes.orValue([]).all(v, !has(v.nfs) ||
+          !v.nfs.?path.orValue('').matches('^/volume1/data/microk8s/omi(/.*)?$|^/(volume1(/data/microk8s)?/?)?$|(^|/)[.][.]?(/|$)|//'))
+      message: >-
+        Inline nfs volumes may not mount the omi directory
+        (/volume1/data/microk8s/omi), /, /volume1, /volume1/data/microk8s,
+        or a path with dot segments or a doubled slash. The omi namespace and agent-reader reach the share through
+        their pre-bound PersistentVolumes.
+    - expression: >-
+        object.metadata.namespace == 'media' ||
+        object.spec.?volumes.orValue([]).all(v, !has(v.nfs) ||
+          !v.nfs.?path.orValue('').matches('^/volume1/data/?$'))
+      message: >-
+        Only the media namespace may mount the whole /volume1/data share as an
+        inline nfs volume (#2108): it contains the omi recordings, every
+        nfs-provisioner PVC and the backup tree. Mount the subdirectory you
+        need instead.

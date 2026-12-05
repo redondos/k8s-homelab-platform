@@ -1,0 +1,70 @@
+# Manual: one-shot Job that bootstraps the `velero-backups` MinIO bucket
+# (and enables versioning). Documented as step 2 of the Velero setup
+# procedure in argocd/velero/velero/SETUP.md. Apply with:
+#   kubectl apply -f argocd/velero/velero/resources/minio-setup-job.yaml
+# on a fresh cluster, on DR rebuilds, or when re-pointing Velero at a
+# new MinIO instance. The `mc mb --ignore-existing` makes re-runs safe,
+# but this Job must stay manual: do NOT add a `.argocd-managed` marker
+# to this directory — apps-resources would re-create the Job on every
+# git change. The sibling `argocd-application.yaml` is also intentionally
+# manual (it bootstraps Velero itself), so this directory must never be
+# opted into apps-resources.
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: velero-minio-setup
+  namespace: velero
+spec:
+  ttlSecondsAfterFinished: 300
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: velero-minio-setup
+    spec:
+      restartPolicy: OnFailure
+      initContainers:
+      - name: extract-credentials
+        image: docker.io/busybox:1.37.0
+        command:
+        - /bin/sh
+        - -c
+        - |
+          # Extract credentials from AWS-format secret
+          cat /credentials/cloud | grep aws_access_key_id | sed 's/.*= *//' > /tmp/access_key
+          cat /credentials/cloud | grep aws_secret_access_key | sed 's/.*= *//' > /tmp/secret_key
+        volumeMounts:
+        - name: credentials
+          mountPath: /credentials
+          readOnly: true
+        - name: shared-data
+          mountPath: /tmp
+      containers:
+      - name: mc
+        image: docker.io/minio/mc:RELEASE.2025-08-13T08-35-41Z
+        command:
+        - /bin/sh
+        - -c
+        - |
+          MINIO_USER=$(cat /tmp/access_key)
+          MINIO_PASSWORD=$(cat /tmp/secret_key)
+
+          echo "Setting up MinIO alias..."
+          mc alias set myminio http://minio.minio.svc.cluster.local:9000 "$MINIO_USER" "$MINIO_PASSWORD"
+
+          echo "Creating bucket..."
+          mc mb --ignore-existing myminio/velero-backups
+
+          echo "Enabling versioning..."
+          mc version enable myminio/velero-backups
+
+          echo "✓ Bucket 'velero-backups' is ready"
+        volumeMounts:
+        - name: shared-data
+          mountPath: /tmp
+          readOnly: true
+      volumes:
+      - name: credentials
+        secret:
+          secretName: velero-minio-credentials
+      - name: shared-data
+        emptyDir: {}

@@ -1,0 +1,329 @@
+---
+# Media dashboard managed by the home-assistant-home-assistant-resources
+# ArgoCD Application.
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: ha-media-dashboard
+  namespace: home-assistant
+data:
+  ui-lovelace.yaml: |
+    # Media Dashboard
+    title: Media Center
+    views:
+      - icon: 'mdi:movie'
+        panel: false
+        badges: []
+        cards:
+          - type: grid
+            cards:
+              # Apple TV conditional card - show when Apple TV is active but not Plex
+              - type: conditional
+                conditions:
+                  - entity: media_player.atv_living_room
+                    state_not: idle
+                  - entity: media_player.plex_plex_for_apple_tv_living_room
+                    state: idle
+                card:
+                  type: 'custom:mini-media-player'
+                  volume_stateless: false
+                  toggle_power: true
+                  sound_mode: icon
+                  hide:
+                    volume: true
+                    power: true
+                    info: false
+                    source: true
+                    icon: true
+                    icon_state: true
+                    next: true
+                    prev: true
+                    group: true
+                  artwork: full-cover
+                  entity: media_player.atv_living_room
+
+              # Plex on Apple TV conditional card
+              - type: conditional
+                conditions:
+                  - entity: media_player.plex_plex_for_apple_tv_living_room
+                    state_not: idle
+                card:
+                  type: 'custom:mini-media-player'
+                  volume_stateless: false
+                  toggle_power: true
+                  sound_mode: icon
+                  hide:
+                    volume: true
+                    power: true
+                    info: false
+                    source: true
+                    icon: true
+                    icon_state: true
+                    next: true
+                    prev: true
+                    group: true
+                  artwork: full-cover
+                  entity: media_player.plex_plex_for_apple_tv_living_room
+            columns: 1
+            square: false
+
+          # App shortcuts grid
+          - type: grid
+            cards:
+              - type: picture
+                image: /local/netflix.png
+                tap_action:
+                  action: call-service
+                  service: script.lounge_appletv_netflix
+                  service_data: {}
+                  target: {}
+              - type: picture
+                image: /local/disneyplus.png
+                tap_action:
+                  action: call-service
+                  service: script.lounge_appletv_disney
+                  service_data: {}
+                  target: {}
+              - type: picture
+                image: /local/plex.png
+                tap_action:
+                  action: call-service
+                  service: script.lounge_appletv_plex
+                  service_data: {}
+                  target: {}
+              - type: picture
+                image: /local/fitness.png
+                tap_action:
+                  action: call-service
+                  service: script.lounge_appletv_fitness
+                  service_data: {}
+                  target: {}
+            columns: 4
+            square: true
+
+          # Remote control buttons
+          - type: vertical-stack
+            cards:
+              # Top row - Menu/Home
+              - type: horizontal-stack
+                cards:
+                  - type: button
+                    name: Menu
+                    icon: mdi:menu
+                    tap_action:
+                      action: call-service
+                      service: script.remote_top_menu
+                  - type: button
+                    name: Home
+                    icon: mdi:home
+                    tap_action:
+                      action: call-service
+                      service: script.remote_home
+
+              # Navigation arrows
+              - type: horizontal-stack
+                cards:
+                  - type: button
+                    show_name: false
+                    icon: mdi:chevron-up
+                    tap_action:
+                      action: call-service
+                      service: script.remote_arrow_up
+              - type: horizontal-stack
+                cards:
+                  - type: button
+                    show_name: false
+                    icon: mdi:chevron-left
+                    tap_action:
+                      action: call-service
+                      service: script.remote_arrow_left
+                  - type: button
+                    name: OK
+                    icon: mdi:checkbox-blank-circle
+                    tap_action:
+                      action: call-service
+                      service: script.remote_select
+                  - type: button
+                    show_name: false
+                    icon: mdi:chevron-right
+                    tap_action:
+                      action: call-service
+                      service: script.remote_arrow_right
+              - type: horizontal-stack
+                cards:
+                  - type: button
+                    show_name: false
+                    icon: mdi:chevron-down
+                    tap_action:
+                      action: call-service
+                      service: script.remote_arrow_down
+---
+# Scripts ConfigMap
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: ha-media-scripts
+  namespace: home-assistant
+data:
+  scripts.yaml: |
+    # Remote control command dispatcher
+    remote_command:
+      alias: Remote Command
+      fields:
+        command:
+          description: The Command to send to the remote
+          example: up
+      sequence:
+        - choose:
+            - conditions:
+                - condition: state
+                  entity_id: input_select.media_cabinet
+                  state: Apple TV
+              sequence:
+                - service: remote.send_command
+                  target:
+                    entity_id: remote.atv_living_room
+                  data:
+                    command: "{{ command }}"
+          default: []
+      mode: single
+
+    # Individual remote commands
+    remote_arrow_up:
+      alias: Remote Arrow Up
+      sequence:
+        - service: script.remote_command
+          data:
+            command: up
+      mode: single
+
+    remote_arrow_down:
+      alias: Remote Arrow Down
+      sequence:
+        - service: script.remote_command
+          data:
+            command: down
+      mode: single
+
+    remote_arrow_right:
+      alias: Remote Arrow Right
+      sequence:
+        - service: script.remote_command
+          data:
+            command: right
+      mode: single
+
+    remote_arrow_left:
+      alias: Remote Arrow Left
+      sequence:
+        - service: script.remote_command
+          data:
+            command: left
+      mode: single
+
+    remote_top_menu:
+      alias: Remote Top Menu
+      sequence:
+        - service: script.remote_command
+          data:
+            command: top_menu
+      mode: single
+
+    remote_home:
+      alias: Remote Home
+      sequence:
+        - service: script.remote_command
+          data:
+            command: home
+      mode: single
+
+    remote_select:
+      alias: Remote Select
+      sequence:
+        - service: script.remote_command
+          data:
+            command: select
+      mode: single
+
+    remote_menu:
+      alias: Remote Menu
+      sequence:
+        - service: script.remote_command
+          data:
+            command: menu
+      mode: single
+
+    # App launchers
+    lounge_appletv_netflix:
+      alias: Select Netflix
+      sequence:
+        - service: remote.send_command
+          target:
+            entity_id: remote.atv_living_room
+          data:
+            delay_secs: 1.5
+            command:
+              - top_menu
+              - home
+              - right
+              - select
+        - service: input_select.select_option
+          entity_id: input_select.media_cabinet
+          data:
+            option: "Apple TV"
+
+    lounge_appletv_disney:
+      alias: Select Disney
+      sequence:
+        - service: remote.send_command
+          target:
+            entity_id: remote.atv_living_room
+          data:
+            delay_secs: 1.5
+            command:
+              - top_menu
+              - home
+              - select
+        - service: input_select.select_option
+          entity_id: input_select.media_cabinet
+          data:
+            option: "Apple TV"
+
+    lounge_appletv_plex:
+      alias: Select Plex
+      sequence:
+        - service: remote.send_command
+          target:
+            entity_id: remote.atv_living_room
+          data:
+            delay_secs: 1.5
+            command:
+              - top_menu
+              - home
+              - right
+              - right
+              - select
+        - service: input_select.select_option
+          entity_id: input_select.media_cabinet
+          data:
+            option: "Plex"
+
+    lounge_appletv_fitness:
+      alias: Select Fitness
+      sequence:
+        - service: remote.send_command
+          target:
+            entity_id: remote.atv_living_room
+          data:
+            delay_secs: 1.5
+            command:
+              - top_menu
+              - home
+              - right
+              - right
+              - right
+              - select
+        - service: input_select.select_option
+          entity_id: input_select.media_cabinet
+          data:
+            option: "Apple TV"

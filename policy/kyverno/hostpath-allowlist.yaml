@@ -1,0 +1,44 @@
+apiVersion: policies.kyverno.io/v1
+kind: ValidatingPolicy
+metadata:
+  name: hostpath-allowlist
+  annotations:
+    # Wave -1: applied before the wave-0 prune of the legacy ClusterPolicy
+    # objects in the #2077 cutover, so enforcement never lapses.
+    argocd.argoproj.io/sync-wave: "-1"
+    policies.kyverno.io/title: Deny Application HostPath Volumes
+    policies.kyverno.io/category: Pod Security
+    policies.kyverno.io/severity: high
+    policies.kyverno.io/description: >-
+      Denies literal hostPath volumes in application namespaces. The iCloud
+      Drive mirror uses static hostPath-backed PersistentVolumes so pods mount
+      PVCs and stay compatible with Pod Security Admission baseline.
+spec:
+  validationActions: [Deny]
+  failurePolicy: Fail
+  # Pod-controller variants, matching the legacy ClusterPolicy's autogen
+  # (Deployment, StatefulSet, DaemonSet, ReplicaSet, Job, CronJob). Kyverno
+  # rewrites object.spec/object.metadata to the pod template for them, and
+  # drops autogen entirely if matchConstraints gains an objectSelector or
+  # excludeResourceRules, so label/annotation exclusions belong in
+  # matchConditions.
+  autogen:
+    podControllers:
+      controllers: [deployments, statefulsets, daemonsets, replicasets, jobs, cronjobs]
+  evaluation:
+    background:
+      enabled: true
+  matchConstraints:
+    namespaceSelector:
+      matchExpressions:
+        - key: kubernetes.io/metadata.name
+          operator: NotIn
+          values: [kube-system, kyverno, storage, observability, gpu-operator-resources, velero]
+    resourceRules:
+      - apiGroups: [""]
+        apiVersions: [v1]
+        operations: [CREATE, UPDATE]
+        resources: [pods]
+  validations:
+    - expression: "!object.spec.?volumes.orValue([]).exists(v, v.?hostPath.?path.orValue('') != '')"
+      message: "hostPath volumes are not allowed in this namespace."

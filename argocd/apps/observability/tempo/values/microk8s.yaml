@@ -1,0 +1,40 @@
+persistence:
+  enabled: true
+  storageClassName: microk8s-hostpath
+  accessModes:
+    - ReadWriteOnce
+  size: 20Gi
+
+# Restrict syscall surface (grafana/tempo chart maps securityContext to the
+# container securityContext via the Deployment template).
+securityContext:
+  seccompProfile:
+    type: RuntimeDefault
+
+tempo:
+  resources:
+    requests:
+      cpu: 100m
+      memory: 256Mi
+    limits:
+      memory: 1Gi
+  storage:
+    trace:
+      backend: local
+      local:
+        path: /var/tempo/traces
+  server:
+    http_listen_port: 3200
+    grpc_listen_port: 9095
+
+# Enable Prometheus ServiceMonitor for Tempo metrics scraping.
+# Tempo exposes metrics at :3200/metrics.
+# Labels match the kube-prometheus-stack ServiceMonitor selector used by
+# all other ServiceMonitors in the observability namespace (release: prometheus).
+serviceMonitor:
+  enabled: true
+  # Tempo chart 1.24.x uses `additionalLabels` (not `labels`) for the
+  # ServiceMonitor metadata labels — a plain `labels:` key is silently ignored.
+  additionalLabels:
+    release: prometheus
+  interval: 60s

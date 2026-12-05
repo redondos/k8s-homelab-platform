@@ -1,0 +1,209 @@
+# frigate-config backup: the frigate-config hostpath PVC to the NAS nightly.
+# Velero's node-agent refuses hostpath volumes, so before this the volume had
+# no copy off the node (#1607 inventory, #1910). velero/nas-b2-backup (05:00
+# UTC) then carries NAS backups/microk8s/frigate/ to B2.
+#
+# frigate-config (1.6 GiB on 2026-11-09): config.yml, the event/face/review
+# SQLite DB (frigate.db, WAL mode), the TensorRT model built by
+# ../../frigate/resources/build-model-job.yaml, and older DB copies kept by
+# hand. model_cache/ (~300 MiB) is excluded: Frigate re-downloads it.
+#
+# Lives in its own dir (own Application, ai-frigate-backup-resources) because
+# argocd/ai/frigate/resources holds the one-shot model build Job and must stay
+# unmanaged.
+#
+# Three steps:
+#   1. install-tools (root, CHOWN only): rsync + sqlite3 into /tools.
+#   2. snapshot (uid 0, no capabilities): every file on the volume is root's.
+#      Root is needed only because SQLite must open frigate.db-shm (0644 root)
+#      to read a WAL-mode DB; as the owner it needs no DAC capability. SQLite
+#      DBs go through the online backup API (`sqlite3 .backup`), never rsync
+#      of a live file plus its -wal, and each copy must pass
+#      `PRAGMA integrity_check`. The PVC is mounted read-write for the -shm
+#      only; this step only reads /src.
+#   3. backup (uid 1000): rsync the staged copy to NAS latest/, hardlink
+#      snapshot, keep 7. Same layout as plex-config-backup.
+apiVersion: batch/v1
+kind: CronJob
+metadata:
+  name: frigate-config-backup
+  namespace: ai
+  labels:
+    app.kubernetes.io/name: frigate-backup
+    app.kubernetes.io/component: backup
+spec:
+  # After the plex-side NAS jobs (plex-config 11:00, tautulli 12:00, wizarr
+  # 12:20) and outside the NAS's busy 01:00-09:45 UTC window.
+  schedule: "40 12 * * *"
+  successfulJobsHistoryLimit: 3
+  failedJobsHistoryLimit: 1
+  concurrencyPolicy: Forbid
+  jobTemplate:
+    spec:
+      backoffLimit: 2
+      activeDeadlineSeconds: 3600
+      template:
+        metadata:
+          labels:
+            app.kubernetes.io/name: frigate-backup
+            app.kubernetes.io/component: backup
+        spec:
+          restartPolicy: OnFailure
+          securityContext:
+            runAsNonRoot: true
+            runAsUser: 1000
+            runAsGroup: 1000
+            fsGroup: 1000
+            seccompProfile:
+              type: RuntimeDefault
+          initContainers:
+            - name: install-tools
+              image: alpine:3.23.7
+              command: ["/bin/sh", "-c"]
+              args:
+                - |
+                  set -e
+                  apk add --no-cache rsync sqlite > /dev/null
+                  mkdir -p /tools/bin /tools/lib
+                  cp /usr/bin/rsync /usr/bin/sqlite3 /tools/bin/
+                  # musl's ldd reads only its first argument: one call per binary.
+                  for b in /usr/bin/rsync /usr/bin/sqlite3; do
+                    for f in $(ldd "$b" | grep -oE '/[^ ]+\.so[^ ]*'); do
+                      cp -L "$f" /tools/lib/ 2>/dev/null || true
+                    done
+                  done
+                  # Fail here, not mid-backup, if a library was missed.
+                  LD_LIBRARY_PATH=/tools/lib /tools/bin/sqlite3 -version
+                  LD_LIBRARY_PATH=/tools/lib /tools/bin/rsync --version | head -1
+              volumeMounts:
+                - name: tools
+                  mountPath: /tools
+              securityContext:
+                runAsUser: 0
+                runAsNonRoot: false
+                allowPrivilegeEscalation: false
+                readOnlyRootFilesystem: false
+                capabilities:
+                  drop:
+                    - ALL
+                  # apk add must chown what it extracts (see plex-config-backup).
+                  add:
+                    - CHOWN
+              resources:
+                requests:
+                  cpu: 50m
+                  memory: 64Mi
+                limits:
+                  cpu: 500m
+                  memory: 128Mi
+            - name: snapshot
+              image: alpine:3.23.7
+              command: ["/bin/sh", "-c"]
+              args:
+                - |
+                  set -e
+                  export LD_LIBRARY_PATH=/tools/lib
+                  RSYNC=/tools/bin/rsync
+                  SQLITE=/tools/bin/sqlite3
+                  echo "Step 1: copy frigate-config into the staging emptyDir..."
+                  # -rltp, not -a: no owner/group to keep (the NAS side is uid 1000).
+                  mkdir -p /stage/data
+                  $RSYNC -rltp \
+                    --exclude='*.db' --exclude='*.db-wal' --exclude='*.db-shm' \
+                    --exclude='*.sqlite' --exclude='*.sqlite-wal' --exclude='*.sqlite-shm' \
+                    --exclude='lost+found' --exclude='/model_cache/' \
+                    /src/ /stage/data/
+                  find /src -path /src/model_cache -prune -o -type f \( -name '*.db' -o -name '*.sqlite' \) -print | while read -r db; do
+                    rel="${db#/src/}"
+                    mkdir -p "/stage/data/$(dirname "$rel")"
+                    $SQLITE "$db" ".timeout 30000" ".backup '/stage/data/$rel'"
+                    $SQLITE "/stage/data/$rel" "PRAGMA integrity_check;" | grep -qx ok
+                    echo "  sqlite backup ok: $rel"
+                  done
+                  chmod -R a+rX /stage/data
+                  echo "  staged $(du -sh /stage/data | cut -f1)"
+              volumeMounts:
+                - name: tools
+                  mountPath: /tools
+                  readOnly: true
+                - name: src
+                  mountPath: /src
+                - name: stage
+                  mountPath: /stage
+              securityContext:
+                runAsUser: 0
+                runAsGroup: 0
+                runAsNonRoot: false
+                allowPrivilegeEscalation: false
+                readOnlyRootFilesystem: false
+                capabilities:
+                  drop:
+                    - ALL
+              resources:
+                requests:
+                  cpu: 50m
+                  memory: 64Mi
+                limits:
+                  cpu: 500m
+                  memory: 256Mi
+          containers:
+            - name: backup
+              image: alpine:3.23.7
+              command: ["/bin/sh", "-c"]
+              args:
+                - |
+                  set -e
+                  export LD_LIBRARY_PATH=/tools/lib
+                  RSYNC=/tools/bin/rsync
+                  TIMESTAMP=$(date +%Y%m%d-%H%M%S)
+                  BACKUP_BASE="/backup"
+                  LATEST="${BACKUP_BASE}/latest"
+                  echo "=== frigate-config backup ${TIMESTAMP} ==="
+                  mkdir -p "${LATEST}"
+                  echo "Step 2: rsync the staged copy to NAS (latest/)..."
+                  $RSYNC -rltp --delete /stage/data/ "${LATEST}/"
+                  echo "  Sync complete ($(du -sh "${LATEST}" | cut -f1))"
+                  echo "Step 3: hardlink snapshot, keep the last 7..."
+                  STAGING="${BACKUP_BASE}/.partial-${TIMESTAMP}"
+                  rm -rf "${BACKUP_BASE}"/.partial-*
+                  cp -al "${LATEST}" "${STAGING}"
+                  mv "${STAGING}" "${BACKUP_BASE}/${TIMESTAMP}"
+                  ls -1d "${BACKUP_BASE}"/[0-9][0-9][0-9][0-9]* 2>/dev/null \
+                    | sort | head -n -7 \
+                    | while read -r old; do echo "  Removing: $(basename "$old")"; rm -rf "$old"; done
+                  echo "=== Backup complete ==="
+              volumeMounts:
+                - name: tools
+                  mountPath: /tools
+                  readOnly: true
+                - name: stage
+                  mountPath: /stage
+                  readOnly: true
+                - name: nas-backup
+                  mountPath: /backup
+              securityContext:
+                allowPrivilegeEscalation: false
+                readOnlyRootFilesystem: false
+                capabilities:
+                  drop:
+                    - ALL
+              resources:
+                requests:
+                  cpu: 50m
+                  memory: 64Mi
+                limits:
+                  cpu: 500m
+                  memory: 256Mi
+          volumes:
+            - name: tools
+              emptyDir: {}
+            - name: stage
+              emptyDir:
+                sizeLimit: 3Gi
+            - name: src
+              persistentVolumeClaim:
+                claimName: frigate-config
+            - name: nas-backup
+              nfs:
+                server: 192.0.2.4
+                path: /volume1/data/backups/microk8s/frigate

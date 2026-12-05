@@ -1,0 +1,59 @@
+---
+# omi-transcribe's paths. omi-allow (argocd/omi/omi-ingest) already gives
+# every omi pod DNS, and omi-deny-rest (order 110) denies everything below.
+#
+# omi-worker -> speech pod port 8001 (transcription + diarization). The ai
+# side admits only this pod to that port (ai-allow, argocd/ai/litellm/).
+# Prometheus -> omi-worker :9090; observability-allow-scrape-pods covers the
+# Prometheus egress side.
+apiVersion: crd.projectcalico.org/v1
+kind: GlobalNetworkPolicy
+metadata:
+  name: omi-worker-allow
+spec:
+  namespaceSelector: kubernetes.io/metadata.name == 'omi'
+  selector: app.kubernetes.io/name == 'omi-worker'
+  order: 100
+  types:
+    - Egress
+    - Ingress
+  egress:
+    - action: Allow
+      protocol: TCP
+      destination:
+        namespaceSelector: kubernetes.io/metadata.name == 'ai'
+        selector: app == 'speech'
+        ports:
+          - 8001
+  ingress:
+    - action: Allow
+      protocol: TCP
+      source:
+        namespaceSelector: kubernetes.io/metadata.name == 'observability'
+        selector: app.kubernetes.io/name == 'prometheus'
+      destination:
+        ports:
+          - 9090
+---
+# omi-canary -> ingress-nginx :80 (omi.example.home resolves to the
+# ingress LoadBalancer, which kube-proxy DNATs to the controller pod before
+# Calico's egress check). ingress-allow already lets ingress-nginx reach
+# omi-ingest, and omi-allow admits it there.
+apiVersion: crd.projectcalico.org/v1
+kind: GlobalNetworkPolicy
+metadata:
+  name: omi-canary-allow
+spec:
+  namespaceSelector: kubernetes.io/metadata.name == 'omi'
+  selector: app.kubernetes.io/name == 'omi-canary'
+  order: 100
+  types:
+    - Egress
+  egress:
+    - action: Allow
+      protocol: TCP
+      destination:
+        namespaceSelector: kubernetes.io/metadata.name == 'ingress'
+        selector: app.kubernetes.io/name == 'ingress-nginx'
+        ports:
+          - 80

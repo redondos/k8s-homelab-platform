@@ -1,0 +1,221 @@
+---
+apiVersion: v1
+kind: PersistentVolume
+metadata:
+  name: omi-writer
+spec:
+  capacity: {storage: 1Ti}
+  accessModes: [ReadWriteMany]
+  claimRef: {namespace: omi, name: omi-data}
+  nfs: {server: 192.0.2.4, path: /volume1/data/microk8s/omi}
+---
+apiVersion: v1
+kind: PersistentVolume
+metadata:
+  name: omi-reader-reader-agent
+spec:
+  capacity: {storage: 1Ti}
+  accessModes: [ReadOnlyMany]
+  claimRef: {namespace: agent-reader, name: omi-readonly}
+  nfs: {server: 192.0.2.4, path: /volume1/data/microk8s/omi/transcripts}
+---
+# Reader in agent-reader under a claim name omi-readonly does not cover.
+apiVersion: v1
+kind: PersistentVolume
+metadata:
+  name: omi-reader-other-claim
+spec:
+  capacity: {storage: 1Ti}
+  accessModes: [ReadOnlyMany]
+  claimRef: {namespace: agent-reader, name: omi-scratch}
+  nfs: {server: 192.0.2.4, path: /volume1/data/microk8s/omi}
+---
+apiVersion: v1
+kind: PersistentVolume
+metadata:
+  name: omi-reader-other-ns
+spec:
+  capacity: {storage: 1Ti}
+  accessModes: [ReadOnlyMany]
+  claimRef: {namespace: openclaw-local, name: omi-readonly}
+  nfs: {server: 192.0.2.4, path: /volume1/data/microk8s/omi}
+---
+apiVersion: v1
+kind: PersistentVolume
+metadata:
+  name: omi-unbound
+spec:
+  capacity: {storage: 1Ti}
+  accessModes: [ReadWriteOnce]
+  nfs: {server: 192.0.2.4, path: /volume1/data/microk8s/omi/}
+---
+apiVersion: v1
+kind: PersistentVolume
+metadata:
+  name: omi-reader-rwx
+spec:
+  capacity: {storage: 1Ti}
+  accessModes: [ReadOnlyMany, ReadWriteMany]
+  claimRef: {namespace: agent-reader, name: omi-readonly}
+  nfs: {server: 192.0.2.4, path: /volume1/data/microk8s/omi}
+---
+apiVersion: v1
+kind: PersistentVolume
+metadata:
+  name: pv-share-parent
+spec:
+  capacity: {storage: 1Ti}
+  accessModes: [ReadOnlyMany]
+  claimRef: {namespace: media, name: everything}
+  nfs: {server: 192.0.2.4, path: /volume1}
+---
+apiVersion: v1
+kind: PersistentVolume
+metadata:
+  name: pv-dot-segments
+spec:
+  capacity: {storage: 1Ti}
+  accessModes: [ReadOnlyMany]
+  claimRef: {namespace: media, name: sneaky}
+  nfs: {server: 192.0.2.4, path: /volume1/data/microk8s/x/../omi}
+---
+apiVersion: v1
+kind: PersistentVolume
+metadata:
+  name: pv-sibling-prefix
+spec:
+  capacity: {storage: 1Gi}
+  accessModes: [ReadWriteOnce]
+  claimRef: {namespace: media, name: omissions}
+  nfs: {server: 192.0.2.4, path: /volume1/data/microk8s/omissions}
+---
+apiVersion: v1
+kind: PersistentVolume
+metadata:
+  name: pv-nfs-provisioner
+spec:
+  capacity: {storage: 1Gi}
+  accessModes: [ReadWriteOnce]
+  claimRef: {namespace: ai, name: open-webui}
+  nfs: {server: 192.0.2.4, path: /volume1/data/microk8s/nfs-provisioner/ai-open-webui-pvc-x}
+---
+apiVersion: v1
+kind: PersistentVolume
+metadata:
+  name: pv-hostpath
+spec:
+  capacity: {storage: 1Gi}
+  accessModes: [ReadWriteOnce]
+  claimRef: {namespace: ai, name: something}
+  hostPath: {path: /var/lib/homelab/x}
+---
+apiVersion: v1
+kind: Pod
+metadata:
+  name: pod-inline-omi
+  namespace: media
+spec:
+  containers:
+    - {name: c, image: docker.io/library/busybox:1.37}
+  volumes:
+    - {name: d, nfs: {server: 192.0.2.4, path: /volume1/data/microk8s/omi/audio}}
+---
+apiVersion: v1
+kind: Pod
+metadata:
+  name: pod-inline-omi-in-omi-ns
+  namespace: omi
+spec:
+  containers:
+    - {name: c, image: docker.io/library/busybox:1.37}
+  volumes:
+    - {name: d, nfs: {server: 192.0.2.4, path: /volume1/data/microk8s/omi}}
+---
+apiVersion: v1
+kind: Pod
+metadata:
+  name: pod-inline-parent
+  namespace: velero
+spec:
+  containers:
+    - {name: c, image: docker.io/library/busybox:1.37}
+  volumes:
+    - {name: d, nfs: {server: 192.0.2.4, path: /volume1/}}
+---
+apiVersion: v1
+kind: Pod
+metadata:
+  name: pod-inline-double-slash
+  namespace: media
+spec:
+  containers:
+    - {name: c, image: docker.io/library/busybox:1.37}
+  volumes:
+    - {name: ok, emptyDir: {}}
+    - {name: d, nfs: {server: 192.0.2.4, path: /volume1/data/microk8s//omi}}
+---
+apiVersion: v1
+kind: Pod
+metadata:
+  name: pod-inline-data-share
+  namespace: media
+spec:
+  containers:
+    - {name: c, image: docker.io/library/busybox:1.37}
+  volumes:
+    - {name: d, nfs: {server: 192.0.2.4, path: /volume1/data}}
+    - {name: m, nfs: {server: 192.0.2.4, path: /volume1/data/media}}
+---
+apiVersion: v1
+kind: Pod
+metadata:
+  name: pod-no-nfs
+  namespace: omi
+spec:
+  containers:
+    - {name: c, image: docker.io/library/busybox:1.37}
+  volumes:
+    - {name: data, persistentVolumeClaim: {claimName: omi-data}}
+---
+apiVersion: v1
+kind: PersistentVolume
+metadata:
+  name: pv-data-root
+spec:
+  capacity: {storage: 1Ti}
+  accessModes: [ReadOnlyMany]
+  claimRef: {namespace: media, name: data}
+  nfs: {server: 192.0.2.4, path: /volume1/data}
+---
+apiVersion: v1
+kind: Pod
+metadata:
+  name: pod-inline-microk8s
+  namespace: velero
+spec:
+  containers:
+    - {name: c, image: docker.io/library/busybox:1.37}
+  volumes:
+    - {name: d, nfs: {server: 192.0.2.4, path: /volume1/data/microk8s}}
+---
+apiVersion: v1
+kind: Pod
+metadata:
+  name: pod-share-root-other-ns
+  namespace: velero
+spec:
+  containers:
+    - {name: c, image: docker.io/library/busybox:1.37}
+  volumes:
+    - {name: d, nfs: {server: 192.0.2.4, path: /volume1/data/}}
+---
+apiVersion: v1
+kind: Pod
+metadata:
+  name: pod-backups-other-ns
+  namespace: velero
+spec:
+  containers:
+    - {name: c, image: docker.io/library/busybox:1.37}
+  volumes:
+    - {name: d, nfs: {server: 192.0.2.4, path: /volume1/data/backups/microk8s}}

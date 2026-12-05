@@ -1,0 +1,13 @@
+# omi-ingest's HPKE public key, which the canary encrypts to. Not secret: it
+# is what the phone app holds too. Re-read it after rotating the ingest key:
+#   kubectl -n omi exec deploy/omi-ingest -- python /app/ingest.py pubkey
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: omi-canary
+  namespace: omi
+  labels:
+    app.kubernetes.io/name: omi-canary
+    app.kubernetes.io/part-of: omi
+data:
+  ingest-pubkey: "cTmU4DoWMZvTcjEQ87YwxPlnJJZDT+u4omv+/AR+6w4="

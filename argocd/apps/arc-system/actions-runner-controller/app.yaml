@@ -1,0 +1,6 @@
+name: actions-runner-controller
+namespace: arc-system
+helmRepo: ghcr.io/actions/actions-runner-controller-charts
+chart: gha-runner-scale-set-controller
+version: 0.15.1
+valuesPath: argocd/arc-system/actions-runner-controller/values/microk8s.yaml

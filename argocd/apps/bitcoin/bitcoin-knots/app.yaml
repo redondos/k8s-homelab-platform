@@ -1,0 +1,6 @@
+name: bitcoin-knots
+namespace: bitcoin
+helmRepo: https://cosmicrocks.github.io/helm-charts/
+chart: bitcoin
+version: 2.0.3
+valuesPath: argocd/bitcoin/bitcoin-knots/values/microk8s.yaml

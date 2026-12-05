@@ -1,0 +1,16 @@
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: led-visualsgen-data
+  labels:
+    app.kubernetes.io/name: led-visualsgen
+    homelab.io/safe-to-delete: "true"
+  annotations:
+    homelab.io/description: "led-visualsgen GIF pipelines for m4/ and s3/: GIF + metadata + device-report per panel. Regenerable: a single POST /pattern with targets: both rebuilds it."
+spec:
+  accessModes:
+    - ReadWriteOnce
+  storageClassName: {{ .Values.persistence.storageClass }}
+  resources:
+    requests:
+      storage: {{ .Values.persistence.size }}

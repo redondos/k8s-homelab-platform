@@ -1,0 +1,33 @@
+---
+# Wildcard certificate for *.example.com.
+#
+# This is the single source of TLS truth for all in-cluster ingress hostnames.
+# It is set as ingress-nginx's defaultSSLCertificate so every Ingress that does
+# not specify its own tls block automatically serves this cert.
+#
+# Issued via Let's Encrypt DNS-01 (Cloudflare). Renewal handled automatically by
+# cert-manager. Requires:
+#   - ClusterIssuer letsencrypt-prod (see argocd/cert-manager/.../resources/letsencrypt-clusterissuer.yaml)
+#   - Cloudflare API token secret in cert-manager namespace
+#   - cert-manager controller args --dns01-recursive-nameservers-only (see #443)
+apiVersion: cert-manager.io/v1
+kind: Certificate
+metadata:
+  name: wildcard-example-com
+  namespace: ingress
+spec:
+  secretName: wildcard-example-com-tls
+  issuerRef:
+    name: letsencrypt-prod
+    kind: ClusterIssuer
+  commonName: "*.example.com"
+  dnsNames:
+    - "*.example.com"
+    - example.com
+  # Renew when 30 days remain on the 90-day LE certificate.
+  duration: 2160h    # 90 days
+  renewBefore: 720h  # 30 days
+  privateKey:
+    algorithm: ECDSA
+    size: 256
+    rotationPolicy: Always

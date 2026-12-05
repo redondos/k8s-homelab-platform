@@ -1,0 +1,119 @@
+# Negative fixture for the "Kyverno gate rejects violating fixtures" CI
+# step (#947). Every document here MUST be rejected by exactly the
+# policy validation named in its `ci.example.com/expect-fail` annotation
+# (`<policy>/<index>`, the position in spec.validations) and by nothing
+# else. Not a deployable manifest: .github/ is outside every
+# ApplicationSet glob (argocd/*/*/...) and outside the gate's --resource
+# selector. Checked by scripts/check-kyverno-rejects-violations.py.
+# omi PV pre-bound to a namespace other than omi / agent-reader.
+apiVersion: v1
+kind: PersistentVolume
+metadata:
+  name: violate-omi-share-pv-owner
+  annotations:
+    ci.example.com/expect-fail: omi-nfs-guard/0
+spec:
+  capacity:
+    storage: 1Gi
+  accessModes:
+    - ReadOnlyMany
+  nfs:
+    server: 192.0.2.4
+    path: /volume1/data/microk8s/omi
+  claimRef:
+    namespace: default
+    name: omi-readonly
+---
+# Reader PV on the omi directory that is not ReadOnlyMany.
+apiVersion: v1
+kind: PersistentVolume
+metadata:
+  name: violate-omi-share-readers-readonlymany
+  annotations:
+    ci.example.com/expect-fail: omi-nfs-guard/1
+spec:
+  capacity:
+    storage: 1Gi
+  accessModes:
+    - ReadWriteMany
+  nfs:
+    server: 192.0.2.4
+    path: /volume1/data/microk8s/omi
+  claimRef:
+    namespace: agent-reader
+    name: omi-readonly
+---
+# NFS PV on a parent of the omi directory.
+apiVersion: v1
+kind: PersistentVolume
+metadata:
+  name: violate-no-pv-on-omi-share-parents
+  annotations:
+    ci.example.com/expect-fail: omi-nfs-guard/2
+spec:
+  capacity:
+    storage: 1Gi
+  accessModes:
+    - ReadOnlyMany
+  nfs:
+    server: 192.0.2.4
+    path: /volume1
+  claimRef:
+    namespace: default
+    name: everything
+---
+# Pod mounting the omi directory as an inline nfs volume.
+apiVersion: v1
+kind: Pod
+metadata:
+  name: violate-no-inline-nfs-on-omi-share
+  namespace: default
+  labels:
+    app.kubernetes.io/name: violate
+    app.kubernetes.io/part-of: ci
+  annotations:
+    ci.example.com/expect-fail: omi-nfs-guard-pods/0
+spec:
+  containers:
+    - name: c
+      image: docker.io/library/busybox:1.37
+      resources:
+        requests:
+          cpu: 10m
+          memory: 16Mi
+        limits:
+          cpu: 100m
+          memory: 64Mi
+  volumes:
+    - name: omi
+      nfs:
+        server: 192.0.2.4
+        path: /volume1/data/microk8s/omi
+---
+# Pod outside media mounting the whole /volume1/data share inline (#2108).
+apiVersion: v1
+kind: Pod
+metadata:
+  name: violate-share-root-only-in-media
+  namespace: default
+  labels:
+    app.kubernetes.io/name: violate
+    app.kubernetes.io/part-of: ci
+  annotations:
+    ci.example.com/expect-fail: omi-nfs-guard-pods/1
+spec:
+  containers:
+    - name: c
+      image: docker.io/library/busybox:1.37
+      resources:
+        requests:
+          cpu: 10m
+          memory: 16Mi
+        limits:
+          cpu: 100m
+          memory: 64Mi
+  volumes:
+    - name: data
+      nfs:
+        server: 192.0.2.4
+        path: /volume1/data

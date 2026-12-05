@@ -1,0 +1,54 @@
+---
+# ClusterRole: permissions to create/monitor Velero restores and manage test namespace
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: restore-validation
+  labels:
+    app.kubernetes.io/name: restore-validation
+    app.kubernetes.io/component: dr-testing
+rules:
+  # Velero backup/restore operations
+  - apiGroups: ["velero.io"]
+    resources: ["backups"]
+    verbs: ["get", "list"]
+  - apiGroups: ["velero.io"]
+    resources: ["restores"]
+    verbs: ["get", "list", "create", "delete"]
+  - apiGroups: ["velero.io"]
+    resources: ["podvolumerestores", "podvolumebackups"]
+    verbs: ["get", "list"]
+  # Scratch namespace only: velero creates it, the Job deletes it.
+  - apiGroups: [""]
+    resources: ["namespaces"]
+    verbs: ["get", "delete"]
+    resourceNames: [{{ .Values.testNamespace | quote }}]
+  # Validate restored resources (watch: `kubectl wait --for=condition=Ready`)
+  - apiGroups: [""]
+    resources: ["pods", "services", "configmaps"]
+    verbs: ["get", "list", "watch"]
+  # PVC delete cannot be namespaced: the scratch namespace is recreated every
+  # run, so a Role could not pre-exist in it. The script refuses to run when
+  # testNamespace equals targetNamespace.
+  - apiGroups: [""]
+    resources: ["persistentvolumeclaims"]
+    verbs: ["get", "list", "delete"]
+  - apiGroups: ["apps"]
+    resources: ["deployments", "statefulsets", "daemonsets"]
+    verbs: ["get", "list"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  name: restore-validation
+  labels:
+    app.kubernetes.io/name: restore-validation
+    app.kubernetes.io/component: dr-testing
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: restore-validation
+subjects:
+  - kind: ServiceAccount
+    name: restore-validation
+    namespace: {{ .Release.Namespace }}

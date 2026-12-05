@@ -1,0 +1,431 @@
+---
+# Policy 0: Allow egress to Kubernetes API server (must precede deny-private)
+# Required for health checks and service discovery.
+apiVersion: crd.projectcalico.org/v1
+kind: GlobalNetworkPolicy
+metadata:
+  name: home-assistant-allow-kube-api
+spec:
+  namespaceSelector: kubernetes.io/metadata.name == 'home-assistant'
+  order: 40
+  types:
+    - Egress
+  egress:
+    - action: Allow
+      protocol: TCP
+      destination:
+        nets:
+          - 203.0.113.3/32
+        ports:
+          - 16443
+---
+# Policy 0c: Allow egress from HA pod to the CNPG PostgreSQL cluster.
+# Must run before deny-private (order 50) — the CNPG pod IP falls in
+# 10.0.0.0/8 (pod CIDR) which deny-private would block at order 50.
+#
+# HA connects to home-assistant-psql-rw (port 5432) for the recorder backend.
+# The CNPG operator labels all cluster pods with cnpg.io/cluster so the
+# selector reliably tracks primary + replicas even during failover.
+apiVersion: crd.projectcalico.org/v1
+kind: GlobalNetworkPolicy
+metadata:
+  name: home-assistant-allow-cnpg
+spec:
+  namespaceSelector: kubernetes.io/metadata.name == 'home-assistant'
+  order: 46
+  types:
+    - Egress
+  egress:
+    - action: Allow
+      protocol: TCP
+      destination:
+        selector: cnpg.io/cluster == 'home-assistant-psql'
+        namespaceSelector: kubernetes.io/metadata.name == 'home-assistant'
+        ports:
+          - 5432
+---
+# Policy 0e: Allow egress from CNPG pods to MinIO for barman base-backups
+# and WAL archiving. CNPG's instance-manager invokes barman-cloud-* against
+# minio:9000 every few seconds; without this rule the connect hangs and
+# archive_command fails ('Connect timeout on endpoint URL'), leaving
+# pg_stat_archiver.failed_count climbing and the Cluster condition
+# ContinuousArchiving = False.
+#
+# Must run before deny-private (order 50) — minio's service-cluster IP
+# (10.152.x) and pod IPs are both in 10.0.0.0/8 which deny-private blocks.
+#
+# Mirrors the same rule applied in ai/, plex/, tools/ for their CNPG
+# clusters. Scoped to the cnpg.io/cluster label so HA-the-app itself is
+# still denied egress to MinIO (HA has no business talking to it).
+apiVersion: crd.projectcalico.org/v1
+kind: GlobalNetworkPolicy
+metadata:
+  name: home-assistant-allow-minio
+spec:
+  namespaceSelector: kubernetes.io/metadata.name == 'home-assistant'
+  selector: cnpg.io/cluster == 'home-assistant-psql'
+  order: 46
+  types:
+    - Egress
+  egress:
+    - action: Allow
+      protocol: TCP
+      destination:
+        namespaceSelector: kubernetes.io/metadata.name == 'minio'
+        selector: app == 'minio'
+        ports:
+          - 9000
+---
+# Policy 0d: Allow egress to the sliding-glass-roof Tuya motor on Guest WiFi.
+# The motor (TP-LINK gwId <tuya-device-id>, MAC <mac>) lives on
+# the Google WiFi Guest network (198.18.0.0/24), which enforces client isolation
+# from the primary LAN. Access requires:
+#   1. A USB WiFi dongle on node1 joined to the Guest network, providing a
+#      routable path from cluster pods via Calico SNAT → dongle → 198.18.0.x.
+#   2. A valid Tuya local key (Tuya 3.5 protocol, TCP port 6668).
+#
+# This policy is pre-staged and harmless until the dongle is connected.
+# Dongle (TP-Link Archer T3U Plus): ordered 2026-06-01, awaiting delivery.
+# Local-key extraction: pending (see issue #587 for the three extraction paths).
+#
+# Order 47 — runs before the deny-private policy at order 50.
+#
+# Used by: tuya-local HACS integration, cover.hot_tub_sliding_roof.
+# Tracking issue: #587
+apiVersion: crd.projectcalico.org/v1
+kind: GlobalNetworkPolicy
+metadata:
+  name: home-assistant-allow-tuya-roof
+spec:
+  namespaceSelector: kubernetes.io/metadata.name == 'home-assistant'
+  order: 47
+  types:
+    - Egress
+  egress:
+    - action: Allow
+      protocol: TCP
+      destination:
+        nets:
+          - 198.18.0.20/32
+        ports:
+          - 6668
+---
+# Policy 0f: Allow the HA pod to reach the ISP http-proxy (tools:8888).
+# Wyze rejects logins from the node's TorGuard exit IP (errorCode 1000,
+# "Invalid User Name or Password." for valid credentials — #1088, #1377), so
+# the wyzeapi integration's cloud calls go through this proxy, which exits via
+# a ISP macvlan. Wired by the wyze-egress sitecustomize hook in
+# values/microk8s.yaml. Order 48 — before deny-private (50), which would
+# otherwise drop the pod-IP destination. Ingress side: `http-proxy-allow` in
+# argocd/tools/http-proxy/resources/http-proxy-network-policy.yaml.
+apiVersion: crd.projectcalico.org/v1
+kind: GlobalNetworkPolicy
+metadata:
+  name: home-assistant-allow-http-proxy
+spec:
+  namespaceSelector: kubernetes.io/metadata.name == 'home-assistant'
+  selector: app.kubernetes.io/name == 'home-assistant'
+  order: 48
+  types:
+    - Egress
+  egress:
+    - action: Allow
+      protocol: TCP
+      destination:
+        namespaceSelector: kubernetes.io/metadata.name == 'tools'
+        selector: app == 'http-proxy'
+        ports:
+          - 8888
+---
+# Policy A: Deny all TCP to private networks except approved in-cluster ports
+# Order 50 runs before the allow policy — defense-in-depth.
+# Home-assistant needs cluster DNS, MQTT, and NFS; everything else is
+# either intra-namespace (covered by the allow policy) or public HTTPS.
+# Note: matter-server and music-assistant use hostNetwork so Calico
+# namespace policies do not apply to them — they bypass the CNI overlay.
+apiVersion: crd.projectcalico.org/v1
+kind: GlobalNetworkPolicy
+metadata:
+  name: home-assistant-deny-private
+spec:
+  namespaceSelector: kubernetes.io/metadata.name == 'home-assistant'
+  order: 50
+  types:
+    - Egress
+  egress:
+    - action: Deny
+      protocol: TCP
+      destination:
+        nets:
+          - 10.0.0.0/8
+          - 172.16.0.0/12
+          - 192.168.0.0/16
+        notPorts:
+          - 53
+          - 1883
+          - 5000   # ai/frigate HTTP API (Frigate HACS integration)
+          - 5580
+          - 8080   # visuals/led-visualsgen API (LED panel HomeKit TVs)
+          - 8095
+---
+# Policy B: Allowlist for approved traffic
+#
+# Egress:
+#   - DNS (kube-dns, UDP 53)
+#   - External HTTPS (443) for HA Cloud, integrations, API calls
+#   - External MQTTS (8883) for Tuya cloud-push and similar integrations
+#   - Mosquitto MQTT (1883) — intra-namespace event bus
+#   - Matter-Server (5580) — Matter device control
+#   - Music-Assistant (8095) — multi-room audio
+#   - Frigate HTTP API (5000) in ai namespace — HACS Frigate integration
+#   - led-visualsgen API (8080) in visuals namespace — LED panel HomeKit TVs
+#
+# Ingress:
+#   - ingress-nginx — user-facing web UIs (HA 8123, music-assistant 8095,
+#     wyze-bridge 5000 until its 2026-10-25 retirement)
+#   - observability — Prometheus scraping HA metrics on 8123
+#   - ai (Frigate) — RTSP streams from the go2rtc relay on 8554
+#   - tools (n8n) — MQTT trigger subscription to Mosquitto on 1883
+#   - intra-namespace — mosquitto, matter-server, go2rtc intercommunication
+#
+apiVersion: crd.projectcalico.org/v1
+kind: GlobalNetworkPolicy
+metadata:
+  name: home-assistant-allow
+spec:
+  namespaceSelector: kubernetes.io/metadata.name == 'home-assistant'
+  order: 100
+  types:
+    - Egress
+    - Ingress
+  egress:
+    # DNS
+    - action: Allow
+      protocol: UDP
+      destination:
+        selector: k8s-app == 'kube-dns'
+        namespaceSelector: kubernetes.io/metadata.name == 'kube-system'
+        ports:
+          - 53
+    # External HTTPS (HA Cloud, integrations, firmware updates)
+    - action: Allow
+      protocol: TCP
+      destination:
+        notNets:
+          - 10.0.0.0/8
+          - 172.16.0.0/12
+          - 192.168.0.0/16
+        ports:
+          - 443
+    # External MQTTS for cloud-push integrations.
+    # Tuya (`tuya_sharing`) maintains a persistent MQTT session to
+    # m1.tuyaus.com / m2.tuyaus.com / mqe.tuyaus.com on 8883 to receive
+    # device state changes and device-list updates. Without this rule the
+    # integration silently fails to learn about newly-paired devices
+    # (symptom: a device added in the Smart Life app never appears in HA)
+    # and the log fills with `OSError: [Errno 101] Network unreachable`
+    # from `tuya_sharing/mq.py`. Same port pattern is needed by any future
+    # cloud-MQTT integration (AWS IoT, HiveMQ Cloud, etc.).
+    - action: Allow
+      protocol: TCP
+      destination:
+        notNets:
+          - 10.0.0.0/8
+          - 172.16.0.0/12
+          - 192.168.0.0/16
+        ports:
+          - 8883
+    # External SMTP submission (587, STARTTLS) for `notify.smtp_email` via the
+    # Brevo relay (smtp-relay.brevo.com). Missing since the integration was
+    # added (2026-05-07): HA's default route is eth0, so the connect timed out
+    # and every start logged "Error setting up platform smtp" — silently, for
+    # five months. Found 2026-10-26 during the 2026.10.4 upgrade (#1377).
+    # grafana/n8n/plex/tools already allow 587 for the same relay.
+    - action: Allow
+      protocol: TCP
+      destination:
+        notNets:
+          - 10.0.0.0/8
+          - 172.16.0.0/12
+          - 192.168.0.0/16
+        ports:
+          - 587
+    # Mosquitto MQTT — intra-namespace event bus
+    - action: Allow
+      protocol: TCP
+      destination:
+        selector: app.kubernetes.io/name == 'mosquitto'
+        namespaceSelector: kubernetes.io/metadata.name == 'home-assistant'
+        ports:
+          - 1883
+    # Matter-Server — Matter device control via WebSocket.
+    # matter-server runs hostNetwork, so Calico creates no WorkloadEndpoint for
+    # it and a label `selector` here resolves to no IPs (the rule matches
+    # nothing → HA's egress to 5580 hits the default deny → connection times
+    # out → HA shows "unable to connect to matter server"). HA reaches it via
+    # the `matter-server` ClusterIP service, which DNATs to the node's host IP;
+    # Calico evaluates egress on the post-DNAT destination, so we must allow the
+    # host IP by net — same pattern as home-assistant-allow-kube-api above.
+    # 203.0.113.3 is the node's default-route (enp3s0/VPN) interface, which is
+    # what kubelet registers as the hostNetwork pod's endpoint IP.
+    - action: Allow
+      protocol: TCP
+      destination:
+        nets:
+          - 203.0.113.3/32
+        ports:
+          - 5580
+    # Music-Assistant — multi-room audio management.
+    # Also hostNetwork (same node host IP) — see the matter-server note above
+    # for why this must be allowed by net rather than by label selector.
+    - action: Allow
+      protocol: TCP
+      destination:
+        nets:
+          - 203.0.113.3/32
+        ports:
+          - 8095
+    # Frigate HTTP API in ai namespace — needed by the Frigate HACS
+    # integration in HA to fetch config, snapshots, MQTT topic map, and
+    # to proxy live/recorded streams. Selector tracks the modern Helm
+    # `app.kubernetes.io/name` label (same lesson as ai-allow → mosquitto/
+    # wyze-bridge selector regression fixed in PR #450).
+    - action: Allow
+      protocol: TCP
+      destination:
+        selector: app.kubernetes.io/name == 'frigate'
+        namespaceSelector: kubernetes.io/metadata.name == 'ai'
+        ports:
+          - 5000
+    # led-visualsgen in the visuals namespace: the `ledwall` package's rest
+    # sensors (GET /status, /presets) and rest_command (POST /p/<panel>/show)
+    # behind the two LED panel HomeKit TVs. Pod selector + namespace, like the
+    # Frigate rule above; visuals-allow admits only the home-assistant pod in
+    # return. 8080 is also in home-assistant-deny-private's notPorts, without
+    # which the order-50 deny wins.
+    # docs/services/home-assistant-ledwall.md
+    - action: Allow
+      protocol: TCP
+      destination:
+        selector: app.kubernetes.io/name == 'led-visualsgen'
+        namespaceSelector: kubernetes.io/metadata.name == 'visuals'
+        ports:
+          - 8080
+  ingress:
+    # CNPG operator -> home-assistant-psql instance manager. home-assistant-
+    # allow-cnpg (order 46) covers HA-the-app reaching 5432; the operator is a
+    # different source and additionally needs 8000 for its status poll,
+    # without which the Cluster reports "Instance Status Extraction Error:
+    # HTTP communication issue". Mirrors buzz and plex.
+    - action: Allow
+      protocol: TCP
+      source:
+        namespaceSelector: kubernetes.io/metadata.name == 'cnpg-system'
+      destination:
+        selector: cnpg.io/podRole == 'instance'
+        ports:
+          - 5432
+          - 8000  # CNPG instance-manager status/liveness API
+    # Web UIs via ingress-nginx (HA 8123, music-assistant 8095)
+    - action: Allow
+      protocol: TCP
+      source:
+        selector: app.kubernetes.io/name == 'ingress-nginx'
+        namespaceSelector: kubernetes.io/metadata.name == 'ingress'
+    # Prometheus metrics scraping (HA exposes /api/prometheus on 8123)
+    - action: Allow
+      protocol: TCP
+      source:
+        namespaceSelector: kubernetes.io/metadata.name == 'observability'
+      destination:
+        ports:
+          - 8123
+    # CNPG exporter scrape (home-assistant-psql :9187). Needed alongside the
+    # PodMonitor from PR #872 — the target was discovered and reported down with
+    # a bare connection error until this rule existed.
+    - action: Allow
+      protocol: TCP
+      source:
+        namespaceSelector: kubernetes.io/metadata.name == 'observability'
+      destination:
+        ports:
+          - 9187
+    # cloudflared → Home Assistant API + WebSocket (8123).
+    # home-assistant.example.com / ha.example.com / home.example.com
+    # are routed by cloudflared straight to this Service (not via the
+    # ingress-nginx LB) so HA's chunked SSE / WebSocket streams aren't
+    # broken by the *.example.com wildcard's disableChunkedEncoding.
+    - action: Allow
+      protocol: TCP
+      source:
+        namespaceSelector: kubernetes.io/metadata.name == 'cloudflared'
+      destination:
+        ports:
+          - 8123
+    # agent-reader agent — Home Assistant REST + WebSocket API (state queries + control)
+    - action: Allow
+      protocol: TCP
+      source:
+        namespaceSelector: kubernetes.io/metadata.name == 'agent-reader'
+      destination:
+        ports:
+          - 8123
+    # n8n (tools ns) → Home Assistant API (8123) for people counter,
+    # sun state, scene activation, and iOS push notifications.
+    - action: Allow
+      protocol: TCP
+      source:
+        selector: app.kubernetes.io/name == 'n8n'
+        namespaceSelector: kubernetes.io/metadata.name == 'tools'
+      destination:
+        ports:
+          - 8123
+    # Frigate (ai ns) → go2rtc RTSP (8554) + mosquitto MQTT (1883).
+    # MQTT must be allowed here so Frigate can publish detection events; the
+    # ai-side egress for mosquitto is in argocd/ai/litellm/resources/
+    # global-network-policy.yaml (ai-allow). Without this rule Frigate
+    # connects but silently can't push events to HA.
+    - action: Allow
+      protocol: TCP
+      source:
+        namespaceSelector: kubernetes.io/metadata.name == 'ai'
+      destination:
+        ports:
+          - 1883
+          - 8554
+    # Intra-namespace: mosquitto receives MQTT from HA;
+    # CNPG psql pod receives recorder connections from HA on 5432.
+    - action: Allow
+      protocol: TCP
+      source:
+        namespaceSelector: kubernetes.io/metadata.name == 'home-assistant'
+      destination:
+        ports:
+          - 1883
+          - 5432
+          - 5580
+          - 8095
+          - 8123
+          - 5000
+          - 8554
+---
+# Policy C: Allow n8n to subscribe to Mosquitto MQTT events.
+apiVersion: crd.projectcalico.org/v1
+kind: GlobalNetworkPolicy
+metadata:
+  name: home-assistant-allow-n8n-mqtt
+spec:
+  namespaceSelector: kubernetes.io/metadata.name == 'home-assistant'
+  selector: app.kubernetes.io/name == 'mosquitto'
+  order: 90
+  types:
+    - Ingress
+  ingress:
+    - action: Allow
+      protocol: TCP
+      source:
+        selector: app.kubernetes.io/name == 'n8n'
+        namespaceSelector: kubernetes.io/metadata.name == 'tools'
+      destination:
+        ports:
+          - 1883

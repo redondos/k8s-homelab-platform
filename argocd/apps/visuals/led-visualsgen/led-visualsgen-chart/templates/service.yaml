@@ -1,0 +1,39 @@
+apiVersion: v1
+kind: Service
+metadata:
+  name: led-visualsgen
+  namespace: {{ .Release.Namespace }}
+  labels:
+    app.kubernetes.io/name: led-visualsgen
+    app.kubernetes.io/part-of: visuals
+  {{- if or .Values.service.loadBalancerIPs .Values.service.annotations }}
+  annotations:
+    {{- with .Values.service.loadBalancerIPs }}
+    # Pinned MetalLB VIP: the MatrixPortal has this address baked into its
+    # firmware config, so it must survive every re-sync and pod restart.
+    metallb.universe.tf/loadBalancerIPs: {{ . | quote }}
+    {{- end }}
+    {{- with .Values.service.annotations }}
+    {{- toYaml . | nindent 4 }}
+    {{- end }}
+  {{- end }}
+spec:
+  type: {{ .Values.service.type }}
+  {{- if eq .Values.service.type "LoadBalancer" }}
+  # Local preserves the client source IP (same choice pihole and plex make for
+  # their LAN-facing MetalLB services). The visuals GNP admits the panel by
+  # source net 192.0.2.0/24, which only matches if kube-proxy has not
+  # masqueraded it to a node-internal address. Single node, so Local costs
+  # nothing in scheduling.
+  externalTrafficPolicy: {{ .Values.service.externalTrafficPolicy }}
+  {{- end }}
+  # The same Service serves in-cluster clients (hermes, via
+  # led-visualsgen.visuals.svc.cluster.local:8080) and the LAN panel (via the
+  # MetalLB VIP), so both speak the identical port.
+  ports:
+    - port: {{ .Values.service.port }}
+      targetPort: http
+      protocol: TCP
+      name: http
+  selector:
+    app.kubernetes.io/name: led-visualsgen

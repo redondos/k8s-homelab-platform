@@ -1,0 +1,127 @@
+---
+# Ingress Namespace Network Policies (Calico GlobalNetworkPolicy)
+#
+# Traffic model:
+#   - ingress-nginx controller is a LoadBalancer service receiving all external
+#     HTTP/HTTPS traffic and forwarding it to backend pods across many namespaces.
+#   - The controller watches the Kubernetes API for Ingress resources (needs
+#     egress to kube-apiserver on 16443).
+#   - Prometheus scrapes controller metrics on port 10254.
+#   - The admission webhook listens on 8443 (called by kube-apiserver during
+#     Ingress validation).
+#
+# The ingress controller is infrastructure-critical — it is the single entry
+# point for all HTTP traffic and is referenced as a trusted source by network
+# policies in many other namespaces. Locking down its own namespace prevents
+# a compromised controller from reaching services it shouldn't.
+#
+# Apply after PR merge:
+#   kubectl apply -f argocd/ingress/ingress-nginx/resources/global-network-policy.yaml
+
+# Policy 0: Allow egress to Kubernetes API server (must precede deny-private)
+# Required for Ingress resource watching, leader election, and admission
+# webhook registration.
+apiVersion: crd.projectcalico.org/v1
+kind: GlobalNetworkPolicy
+metadata:
+  name: ingress-allow-kube-api
+spec:
+  namespaceSelector: kubernetes.io/metadata.name == 'ingress'
+  order: 40
+  types:
+    - Egress
+  egress:
+    - action: Allow
+      protocol: TCP
+      destination:
+        nets:
+          - 198.51.100.3/32
+        ports:
+          - 16443
+---
+# Policy A: Deny TCP to private networks except in-cluster destinations
+# Order 50 runs before the allow policy — defense-in-depth.
+#
+# The ingress controller must forward traffic to backend pods in many
+# namespaces. Pod/service CIDRs are excluded from this deny so new Ingress
+# backends do not require policy edits for each service port. Non-cluster
+# private networks remain blocked by default.
+apiVersion: crd.projectcalico.org/v1
+kind: GlobalNetworkPolicy
+metadata:
+  name: ingress-deny-private
+spec:
+  namespaceSelector: kubernetes.io/metadata.name == 'ingress'
+  order: 50
+  types:
+    - Egress
+  egress:
+    - action: Deny
+      protocol: TCP
+      destination:
+        nets:
+          - 10.0.0.0/8
+          - 172.16.0.0/12
+          - 192.168.0.0/16
+        notNets:
+          - 10.1.0.0/16       # pod CIDR
+          - 10.152.183.0/24   # service CIDR
+---
+# Policy B: Allowlist for approved traffic
+apiVersion: crd.projectcalico.org/v1
+kind: GlobalNetworkPolicy
+metadata:
+  name: ingress-allow
+spec:
+  namespaceSelector: kubernetes.io/metadata.name == 'ingress'
+  order: 100
+  types:
+    - Egress
+    - Ingress
+  egress:
+    # DNS resolution
+    - action: Allow
+      protocol: UDP
+      destination:
+        selector: k8s-app == 'kube-dns'
+        namespaceSelector: kubernetes.io/metadata.name == 'kube-system'
+        ports:
+          - 53
+    # Forward traffic to in-cluster backend pods/services across all
+    # namespaces. The deny-private policy above still blocks non-cluster
+    # private networks.
+    - action: Allow
+      protocol: TCP
+      destination:
+        nets:
+          - 10.1.0.0/16       # pod CIDR
+          - 10.152.183.0/24   # service CIDR
+  ingress:
+    # External HTTP/HTTPS traffic via LoadBalancer (MetalLB)
+    # This is the primary traffic path — external clients reach the
+    # controller through the LoadBalancer IP on ports 80 and 443.
+    - action: Allow
+      protocol: TCP
+      destination:
+        ports:
+          - 80
+          - 443
+    # Admission webhook — kube-apiserver calls back to the controller
+    # to validate Ingress resources before admitting them. The source
+    # is the API server host network.
+    - action: Allow
+      protocol: TCP
+      source:
+        nets:
+          - 198.51.100.3/32
+      destination:
+        ports:
+          - 8443
+    # Prometheus metrics scraping
+    - action: Allow
+      protocol: TCP
+      source:
+        namespaceSelector: kubernetes.io/metadata.name == 'observability'
+      destination:
+        ports:
+          - 10254

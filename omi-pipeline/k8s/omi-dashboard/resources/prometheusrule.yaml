@@ -1,0 +1,26 @@
+# omi-dashboard alert (docs/services/omi.md, "Dashboard"). The dashboard
+# exports no metrics of its own; kube-state-metrics says whether it is up.
+apiVersion: monitoring.coreos.com/v1
+kind: PrometheusRule
+metadata:
+  name: omi-dashboard
+  namespace: omi
+  labels:
+    release: prometheus
+    app.kubernetes.io/name: omi-dashboard
+    app.kubernetes.io/part-of: omi
+spec:
+  groups:
+    - name: omi.dashboard
+      rules:
+        - alert: OmiDashboardDown
+          expr: |
+            kube_deployment_status_replicas_available{namespace="omi", deployment="omi-dashboard"} < 1
+          for: 30m
+          labels:
+            severity: warning
+          annotations:
+            summary: "Omi dashboard has been down for 30 min"
+            description: |
+              `omi/omi-dashboard` has no available replica. Capture, upload, transcription and archive do not depend on it; only reading, search, deletion and Transcribe now are unavailable. Check `kubectl -n omi describe pod -l app.kubernetes.io/name=omi-dashboard` and its log (paths and status codes only, never search terms).
+            runbook: "docs/services/omi.md"

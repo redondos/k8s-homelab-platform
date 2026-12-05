@@ -1,0 +1,165 @@
+# Calico GlobalNetworkPolicy set for the arc-runners namespace.
+#
+# Threat model (issue #305): ephemeral runners execute agent-authored code,
+# so they must not be able to reach the Kubernetes API or any in-cluster
+# service. Egress is limited to:
+#   - DNS to coredns
+#   - HTTPS to the public internet (GitHub, ghcr.io, docker.io, helm charts,
+#     APT mirrors, tool downloads)
+#   - Plain HTTP to public mirrors (some apt/dl steps still use :80)
+#   - The kube API server on 198.51.100.3:16443 IS NOT allowed — runners
+#     never need it; agent-pr-validation does kubeconform/kyverno offline
+#     and helm template renders without API access.
+#
+# Egress to private networks is denied at a lower order than the broad
+# allow, so the deny wins (defense-in-depth). Approved ports for
+# cluster-internal egress would go in arc-runners-deny-private's
+# notPorts list — there are none today and there is no reason to add any.
+#
+# Ingress: only the ARC controller in arc-system needs to reach the
+# runner listener (port 8080 by default).
+#
+# CIDRs verified against this cluster:
+#   - Pod CIDR:      10.1.0.0/16
+#   - Service CIDR:  10.152.0.0/16
+#   - Node LAN:      198.51.100.0/24 (node IP 198.51.100.3, kube API :16443)
+#   - MetalLB LB:    192.0.2.150-159 and 198.51.100.50-99
+#
+# Mirrors the per-namespace pattern in argocd/ai/litellm/resources/
+# global-network-policy.yaml (allow > deny-private > allow-kube-api).
+# Note we deliberately OMIT allow-kube-api; runners do not get it.
+
+# Policy A: allow DNS to coredns + broad external HTTPS/HTTP egress.
+# Order 100 so it runs after the deny-private at order 50.
+apiVersion: crd.projectcalico.org/v1
+kind: GlobalNetworkPolicy
+metadata:
+  name: arc-runners-allow
+spec:
+  namespaceSelector: kubernetes.io/metadata.name == 'arc-runners'
+  order: 100
+  types:
+    - Egress
+    - Ingress
+  egress:
+    # DNS to coredns (UDP + TCP).
+    - action: Allow
+      protocol: UDP
+      destination:
+        namespaceSelector: kubernetes.io/metadata.name == 'kube-system'
+        selector: k8s-app == 'kube-dns'
+        ports:
+          - 53
+    - action: Allow
+      protocol: TCP
+      destination:
+        namespaceSelector: kubernetes.io/metadata.name == 'kube-system'
+        selector: k8s-app == 'kube-dns'
+        ports:
+          - 53
+    # HTTPS/HTTP to the public internet only (private nets are deny-listed
+    # below). Wide-open ports 443/80 are needed because:
+    #   - GitHub Actions runner registration         (api.github.com:443)
+    #   - JIT runner config download                 (*.actions.githubusercontent.com:443)
+    #   - Helm chart pulls                           (ghcr.io:443, charts.bitnami.com:443, ...)
+    #   - Tool installs (kubeconform, kyverno, yq)   (github.com release downloads, redirect chain)
+    #   - apt-get update for ubuntu mirrors          (azure.archive.ubuntu.com:80/443)
+    - action: Allow
+      protocol: TCP
+      destination:
+        notNets:
+          - 10.0.0.0/8
+          - 172.16.0.0/12
+          - 192.168.0.0/16
+        ports:
+          - 443
+          - 80
+  ingress:
+    # The ARC controller (arc-system) reaches the runner listener on :8080.
+    - action: Allow
+      protocol: TCP
+      source:
+        namespaceSelector: kubernetes.io/metadata.name == 'arc-system'
+      destination:
+        ports:
+          - 8080
+    # Prometheus scrapes the listener /metrics endpoint.
+    - action: Allow
+      protocol: TCP
+      source:
+        namespaceSelector: kubernetes.io/metadata.name == 'observability'
+      destination:
+        ports:
+          - 8080
+---
+# Policy B: deny all TCP to private (RFC1918) destinations.
+# Order 50 runs BEFORE the allow above (lower order = earlier eval).
+# notPorts is intentionally empty: runners have NO whitelisted in-cluster
+# ports. Add ports here ONLY if a workflow step legitimately needs to
+# reach a cluster service (none today).
+apiVersion: crd.projectcalico.org/v1
+kind: GlobalNetworkPolicy
+metadata:
+  name: arc-runners-deny-private
+spec:
+  namespaceSelector: kubernetes.io/metadata.name == 'arc-runners'
+  order: 50
+  types:
+    - Egress
+  egress:
+    - action: Deny
+      protocol: TCP
+      destination:
+        nets:
+          - 10.0.0.0/8       # pod CIDR (10.1.0.0/16) + service CIDR (10.152.0.0/16)
+          - 172.16.0.0/12    # docker default, not used here but blocked anyway
+          - 192.168.0.0/16   # node LAN + MetalLB pools
+---
+# Policy C: registry preflight carve-out.
+#
+# arc-runners-deny-private (order 50) blocks all TCP to RFC1918. The
+# agent-pr-validation workflow's image-tag preflight (PR #499, script
+# scripts/check-image-tags-exist.py) HEADs the audited registry's
+# manifest API to verify internal tags exist before merge.
+#
+# First implementation routed to the LAN ingress LB IP (192.0.2.154:443).
+# That broke on a single-node MetalLB L2 cluster: pod -> same-node LB IP
+# is the classic "hairpin" topology — the kernel routes the packet
+# locally to a destination IP that is not bound to any host interface
+# (MetalLB speaker only ARP-responds for it), so the SYN is silently
+# dropped before egress. Calico admits the packet correctly; the drop
+# is in routing, not policy. tcpdump on the veth shows the SYN, tcpdump
+# on enp4s0 shows nothing.
+#
+# Fix: bypass the ingress LB entirely. Allow the runner to reach the
+# in-cluster docker-registry pod's Service port (:5000, plain HTTP) via
+# the ClusterIP Service. The preflight workflow sets
+# REGISTRY_AUDIT_URL_docker_node1_local=http://docker-registry.tools.svc:5000
+# so the script HEADs the in-cluster URL but keeps `docker.example.home`
+# as the logical registry name in manifests.
+#
+# Scope:
+#   - egress is selector-bound to the single docker-registry pod (label
+#     app.kubernetes.io/name == 'docker-registry' in namespace tools),
+#     not to the whole tools namespace or to RFC1918 wholesale.
+#   - port is :5000 only, the registry's container/Service port.
+#
+# This is strictly narrower than the previous LB carve-out (which let
+# runners reach anything on the ingress :443).
+apiVersion: crd.projectcalico.org/v1
+kind: GlobalNetworkPolicy
+metadata:
+  name: arc-runners-allow-registry
+spec:
+  namespaceSelector: kubernetes.io/metadata.name == 'arc-runners'
+  order: 25
+  types:
+    - Egress
+  egress:
+    - action: Allow
+      protocol: TCP
+      destination:
+        namespaceSelector: kubernetes.io/metadata.name == 'tools'
+        selector: app.kubernetes.io/name == 'docker-registry'
+        ports:
+          - 5000

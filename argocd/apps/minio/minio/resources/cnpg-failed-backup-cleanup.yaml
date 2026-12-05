@@ -1,0 +1,169 @@
+# Deletes FAILED CNPG base backups from s3://cnpg-backups.
+#
+# A base backup that dies mid-upload leaves base/<id>/backup.info with
+# status=FAILED. barman's retention only considers DONE backups, so nothing
+# ever removes it, and CNPG counts it when computing firstRecoverabilityPoint:
+# n8n-psql reported a June recovery point while only 2026-10-07 was
+# restorable. docs/operations/incident-2026-11-06-cnpg-failed-backup-markers.md
+#
+# Every server prefix (<ns>/<cluster>/<serverName>/) is discovered from the
+# bucket, so a new cluster is covered without editing this file. Deletion goes
+# through barman-cloud-backup-delete --backup-id, the same code path barman
+# uses for retention. Guards:
+#   - only status=FAILED, and only when the backup id is >24h old;
+#   - EXCLUDE_SERVERS skips the frozen media lineage (recovery source of
+#     2026-08-17, kept on the owner's call);
+#   - finding no server prefixes fails the job (a wrong endpoint or bucket
+#     must not read as "nothing to clean");
+#   - more than MAX_DELETIONS candidates fails the job WITHOUT deleting.
+#     A burst like that means backups are failing again; fix that first.
+#
+# Runs in ns minio: MinIO's own network policy already admits this namespace.
+# Credentials: MinIO user cnpg-cleanup (policy cnpgCleanupPolicy: list, get
+# and delete on cnpg-backups; no put), never minio-root. Proven 2026-11-07 in
+# a throwaway MinIO: barman-cloud-backup-delete removes a FAILED marker with
+# exactly these rights. If this job stops running, the backstop is
+# CNPGRecoveryWindowBeyondRetention.
+apiVersion: batch/v1
+kind: CronJob
+metadata:
+  name: cnpg-failed-backup-cleanup
+  namespace: minio
+  labels:
+    app.kubernetes.io/name: cnpg-failed-backup-cleanup
+    app.kubernetes.io/component: backup-maintenance
+    app.kubernetes.io/part-of: minio
+spec:
+  # 12:30 UTC: clear of the CNPG base backups (21:00-22:40), velero (02:00),
+  # nas-b2-backup (05:00) and cnpg-b2-backup (09:00).
+  schedule: "30 12 * * *"
+  concurrencyPolicy: Forbid
+  successfulJobsHistoryLimit: 3
+  failedJobsHistoryLimit: 3
+  jobTemplate:
+    spec:
+      activeDeadlineSeconds: 1800
+      backoffLimit: 0
+      template:
+        metadata:
+          labels:
+            app.kubernetes.io/name: cnpg-failed-backup-cleanup
+            app.kubernetes.io/component: backup-maintenance
+            app.kubernetes.io/part-of: minio
+        spec:
+          restartPolicy: Never
+          securityContext:
+            runAsNonRoot: true
+            runAsUser: 26
+            runAsGroup: 26
+          containers:
+            - name: cleanup
+              # Same image as the CNPG clusters: barman-cloud and boto3 match
+              # the version that wrote the backups.
+              image: ghcr.io/cloudnative-pg/postgresql:18.0-system-trixie
+              command: ["python3", "-c"]
+              args:
+                - |
+                  import datetime, os, subprocess, sys
+                  import boto3
+
+                  ep = os.environ["ENDPOINT"]
+                  bucket = os.environ["BUCKET"]
+                  exclude = set(os.environ.get("EXCLUDE_SERVERS", "").split())
+                  dry = os.environ.get("DRY_RUN") == "1"
+                  max_del = int(os.environ["MAX_DELETIONS"])
+                  s3 = boto3.client("s3", endpoint_url=ep)
+                  cutoff = datetime.datetime.now(datetime.timezone.utc) - datetime.timedelta(hours=24)
+
+                  def subdirs(prefix):
+                      out = []
+                      for page in s3.get_paginator("list_objects_v2").paginate(
+                              Bucket=bucket, Prefix=prefix, Delimiter="/"):
+                          out += [c["Prefix"] for c in page.get("CommonPrefixes", [])]
+                      return out
+
+                  servers, victims = 0, []
+                  for ns in subdirs(""):
+                      for cluster in subdirs(ns):
+                          for server in subdirs(cluster):
+                              name = server.rstrip("/")
+                              bases = subdirs(server + "base/")
+                              if not bases:
+                                  continue
+                              if name in exclude:
+                                  print(f"skip {name} (excluded)")
+                                  continue
+                              servers += 1
+                              counts = {}
+                              for base in bases:
+                                  bid = base.rstrip("/").rsplit("/", 1)[1]
+                                  try:
+                                      body = s3.get_object(Bucket=bucket, Key=base + "backup.info")["Body"].read().decode()
+                                  except s3.exceptions.NoSuchKey:
+                                      counts["NO-INFO"] = counts.get("NO-INFO", 0) + 1
+                                      continue
+                                  status = next((l.split("=", 1)[1] for l in body.splitlines() if l.startswith("status=")), "?")
+                                  counts[status] = counts.get(status, 0) + 1
+                                  when = datetime.datetime.strptime(bid, "%Y%m%dT%H%M%S").replace(tzinfo=datetime.timezone.utc)
+                                  if status == "FAILED" and when < cutoff:
+                                      victims.append((f"s3://{bucket}/{cluster.rstrip('/')}", server.rstrip("/").rsplit("/", 1)[1], bid, name))
+                              print(f"{name}: {dict(sorted(counts.items()))}")
+
+                  if servers == 0:
+                      sys.exit("no server prefixes with base/ found: wrong endpoint, bucket or credentials?")
+                  print(f"{servers} servers scanned, {len(victims)} FAILED backups older than 24h")
+                  if len(victims) > max_del:
+                      for v in victims:
+                          print("  candidate", v[3], v[2])
+                      sys.exit(f"{len(victims)} > MAX_DELETIONS={max_del}: refusing to delete; backups are failing again, fix that first")
+                  for dest, srv, bid, name in victims:
+                      cmd = ["barman-cloud-backup-delete", "--endpoint-url", ep, "--cloud-provider", "aws-s3",
+                             "--backup-id", bid, dest, srv]
+                      if dry:
+                          cmd.insert(1, "--dry-run")
+                      print(("DRY-RUN " if dry else "DELETE ") + f"{name} {bid}", flush=True)
+                      subprocess.run(cmd, check=True)
+                  print("done")
+              env:
+                - name: ENDPOINT
+                  value: http://minio.minio.svc.cluster.local:9000
+                - name: BUCKET
+                  value: cnpg-backups
+                - name: EXCLUDE_SERVERS
+                  value: media/psql/psql
+                - name: MAX_DELETIONS
+                  value: "5"
+                - name: DRY_RUN
+                  value: "0"
+                - name: HOME
+                  value: /tmp
+                - name: AWS_ACCESS_KEY_ID
+                  valueFrom:
+                    secretKeyRef:
+                      name: cnpg-backup-cleanup-credentials
+                      key: ACCESS_KEY_ID
+                - name: AWS_SECRET_ACCESS_KEY
+                  valueFrom:
+                    secretKeyRef:
+                      name: cnpg-backup-cleanup-credentials
+                      key: SECRET_ACCESS_KEY
+              securityContext:
+                allowPrivilegeEscalation: false
+                readOnlyRootFilesystem: true
+                capabilities:
+                  drop:
+                    - ALL
+              volumeMounts:
+                - name: tmp
+                  mountPath: /tmp
+              resources:
+                requests:
+                  cpu: 50m
+                  memory: 128Mi
+                limits:
+                  cpu: 500m
+                  memory: 512Mi
+          volumes:
+            - name: tmp
+              emptyDir:
+                sizeLimit: 100Mi

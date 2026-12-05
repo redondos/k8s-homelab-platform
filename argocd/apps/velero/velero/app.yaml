@@ -1,0 +1,6 @@
+name: velero
+namespace: velero
+helmRepo: https://vmware-tanzu.github.io/helm-charts
+chart: velero
+version: 12.2.5
+valuesPath: argocd/velero/velero/values/microk8s.yaml

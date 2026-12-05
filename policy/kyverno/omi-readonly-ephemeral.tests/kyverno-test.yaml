@@ -1,0 +1,32 @@
+apiVersion: cli.kyverno.io/v1alpha1
+kind: Test
+metadata:
+  name: omi-readonly-ephemeral-tests
+policies:
+- ../omi-readonly-ephemeral.yaml
+resources:
+- ../omi-readonly.tests/resource.yaml
+results:
+- isValidatingPolicy: true
+  policy: omi-readonly-ephemeral
+  kind: Pod
+  resources:
+  - omi-ephemeral-not-ro
+  result: fail
+- isValidatingPolicy: true
+  policy: omi-readonly-ephemeral
+  kind: Pod
+  resources:
+  - omi-compliant
+  - omi-ephemeral-compliant
+  - omi-init-not-ro
+  - omi-mount-not-ro-renamed
+  - omi-other-claim
+  - omi-volume-not-ro
+  result: pass
+- isValidatingPolicy: true
+  policy: omi-readonly-ephemeral
+  kind: Pod
+  resources:
+  - omi-other-ns
+  result: skip

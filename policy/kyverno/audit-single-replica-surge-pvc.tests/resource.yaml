@@ -1,0 +1,208 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: default-strategy-pvc
+  namespace: default
+spec:
+  selector:
+    matchLabels: {app: a}
+  template:
+    metadata:
+      labels: {app: a}
+    spec:
+      containers:
+        - name: c
+          image: docker.example.home/x:1
+      volumes:
+        - name: data
+          persistentVolumeClaim:
+            claimName: data
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: surge-one-pvc
+  namespace: default
+spec:
+  replicas: 1
+  strategy:
+    type: RollingUpdate
+    rollingUpdate:
+      maxSurge: 1
+      maxUnavailable: 0
+  selector:
+    matchLabels: {app: b}
+  template:
+    metadata:
+      labels: {app: b}
+    spec:
+      containers:
+        - name: c
+          image: docker.example.home/x:1
+      volumes:
+        - name: cfg
+          configMap:
+            name: cfg
+        - name: data
+          persistentVolumeClaim:
+            claimName: data
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: recreate-pvc
+  namespace: default
+spec:
+  replicas: 1
+  strategy:
+    type: Recreate
+  selector:
+    matchLabels: {app: c}
+  template:
+    metadata:
+      labels: {app: c}
+    spec:
+      containers:
+        - name: c
+          image: docker.example.home/x:1
+      volumes:
+        - name: data
+          persistentVolumeClaim:
+            claimName: data
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: surge-zero-pvc
+  namespace: default
+spec:
+  replicas: 1
+  strategy:
+    type: RollingUpdate
+    rollingUpdate:
+      maxSurge: 0
+      maxUnavailable: 1
+  selector:
+    matchLabels: {app: d}
+  template:
+    metadata:
+      labels: {app: d}
+    spec:
+      containers:
+        - name: c
+          image: docker.example.home/x:1
+      volumes:
+        - name: data
+          persistentVolumeClaim:
+            claimName: data
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: surge-zero-percent-pvc
+  namespace: default
+spec:
+  replicas: 1
+  strategy:
+    type: RollingUpdate
+    rollingUpdate:
+      maxSurge: "0%"
+      maxUnavailable: 1
+  selector:
+    matchLabels: {app: e}
+  template:
+    metadata:
+      labels: {app: e}
+    spec:
+      containers:
+        - name: c
+          image: docker.example.home/x:1
+      volumes:
+        - name: data
+          persistentVolumeClaim:
+            claimName: data
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: no-pvc
+  namespace: default
+spec:
+  replicas: 1
+  selector:
+    matchLabels: {app: f}
+  template:
+    metadata:
+      labels: {app: f}
+    spec:
+      containers:
+        - name: c
+          image: docker.example.home/x:1
+      volumes:
+        - name: tmp
+          emptyDir: {}
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: two-replicas-pvc
+  namespace: default
+spec:
+  replicas: 2
+  selector:
+    matchLabels: {app: g}
+  template:
+    metadata:
+      labels: {app: g}
+    spec:
+      containers:
+        - name: c
+          image: docker.example.home/x:1
+      volumes:
+        - name: data
+          persistentVolumeClaim:
+            claimName: data
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: annotated-safe-pvc
+  namespace: default
+  annotations:
+    example.com/two-writers-safe: "read-only model cache"
+spec:
+  replicas: 1
+  selector:
+    matchLabels: {app: h}
+  template:
+    metadata:
+      labels: {app: h}
+    spec:
+      containers:
+        - name: c
+          image: docker.example.home/x:1
+      volumes:
+        - name: data
+          persistentVolumeClaim:
+            claimName: data
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: kube-system-pvc
+  namespace: kube-system
+spec:
+  replicas: 1
+  selector:
+    matchLabels: {app: i}
+  template:
+    metadata:
+      labels: {app: i}
+    spec:
+      containers:
+        - name: c
+          image: docker.example.home/x:1
+      volumes:
+        - name: data
+          persistentVolumeClaim:
+            claimName: data

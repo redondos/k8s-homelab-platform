@@ -1,0 +1,114 @@
+---
+# Loki ruler rules — Home Assistant integration setup failures.
+#
+# Delivered by the `loki-sc-rules` sidecar from the `loki_rule` label (see
+# loki-rules-agent-reader.yaml and argocd/observability/loki/values/microk8s.yaml).
+#
+# WHY A LOG ALERT. When an integration fails to load, Home Assistant keeps
+# running, the pod stays Ready, and every entity of that integration just reads
+# `unavailable` — no metric, no event. The only record is one ERROR line per
+# start. `wyzeapi` failed that way at every start from at least 2026-10-01 to
+# 2026-10-26 (cffi version mismatch, #1377), taking the Bedroom 1 radiator's
+# plug with it, and nothing noticed for 25+ days.
+#
+# One line per start is easy to miss in a 10-minute window, so the window is
+# 2 h: the alert stays up long enough to be seen after a restart, then clears
+# by itself. A restart that fixes the integration stops new lines; one that
+# does not keeps it firing.
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: loki-rules-home-assistant
+  namespace: observability
+  labels:
+    loki_rule: "true"
+    app.kubernetes.io/part-of: observability
+data:
+  home-assistant-integrations.yaml: |
+    groups:
+      - name: home-assistant.integrations
+        interval: 1m
+        rules:
+          # `Setup failed for …` — the integration never loaded (import error,
+          # invalid config, missing dependency). HA writes it three ways:
+          #   built-in:   Setup failed for 'recorder': …
+          #   custom:     Setup failed for custom integration 'wyzeapi': …
+          #   dependency: … Setup failed for dependencies: recorder
+          # Until 2026-11-02 the regex was `Setup failed for (custom )?integration`,
+          # which matches only the custom form — a built-in integration
+          # (`recorder`, `history`, `logbook`, `energy`) could fail unseen, as
+          # the recorder did from 2026-10-10 for 13 days (#1255). Loki, 30 days
+          # to 11-02: 12 custom, 60 built-in, 51 dependency lines.
+          # `Error setting up entry …` — a UI config entry raised during setup
+          # (not the retried "not ready yet" WARNING, which is transient).
+          # `Error setting up platform …` — a YAML platform (e.g. notify.smtp)
+          # raised during setup. notify.smtp failed this way at every start
+          # from 2026-05-07 to 2026-10-26 (SMTP egress blocked) — unseen.
+          - alert: HomeAssistantIntegrationSetupFailed
+            expr: |
+              sum by (namespace) (
+                count_over_time(
+                  {namespace="home-assistant", container="home-assistant"}
+                    |~ `Setup failed for |Error setting up (entry|platform)`
+                  [2h]
+                )
+              ) > 0
+            labels:
+              severity: warning
+              category: user-impact
+            annotations:
+              summary: "Home Assistant: {{ $value }} integration setup failure(s) in the last 2h"
+              description: >-
+                An integration did not load, so all of its entities are
+                `unavailable` while HA itself looks healthy. Find which:
+                `kubectl -n home-assistant logs deploy/home-assistant -c home-assistant
+                | grep -E 'Setup failed for|Error setting up (entry|platform)'`.
+                "Unable to import component" + "Version mismatch" from cffi is
+                the #1377 shape (dependency install at startup); "Invalid
+                config" is YAML; "Error setting up entry" is usually the device
+                or its cloud.
+              runbook: "docs/operations/incident-2026-10-26-wyzeapi-cffi-import-failure.md"
+
+      # An automation or script step failed when it ran. HA validates an
+      # action's data only at run time, so a bad step loads fine and then fails
+      # at that step on every run, with no metric or entity change. Five
+      # `notify.persistent_notification` steps carried an invalid top-level
+      # `notification_id` and failed every run from 2026-06-01 (doorbells) and
+      # 2026-08-20 (occupancy) until 2026-11-06
+      # (docs/operations/incident-2026-11-06-floor-correction-stale-presence.md,
+      # #1868). Each failed run logs one `<alias>: Error executing script. …`
+      # line from the `homeassistant.components.<automation|script>.<id>`
+      # logger, plus a second `Error while executing automation` line that is
+      # not counted here. Loki, 30 days to 2026-11-07: 49 lines, all of them that
+      # bug (stream_down 24, floor_correction 22, implausible_count 3), and 0
+      # since the fix. Most of these automations run rarely, so a 2 h window
+      # keeps one failure visible.
+      - name: home-assistant.actions
+        interval: 1m
+        rules:
+          - alert: HomeAssistantAutomationActionFailed
+            expr: |
+              sum by (namespace, component, entity) (
+                count_over_time(
+                  {namespace="home-assistant", container="home-assistant"}
+                    |= `Error executing script`
+                    | regexp `\[homeassistant\.components\.(?P<component>automation|script)\.(?P<entity>[^\]]+)\]`
+                  [2h]
+                )
+              ) > 0
+            labels:
+              severity: warning
+              category: user-impact
+            annotations:
+              summary: "Home Assistant: {{ $labels.component }}.{{ $labels.entity }} failed {{ $value }} time(s) in the last 2h"
+              description: >-
+                A step of {{ $labels.component }}.{{ $labels.entity }} raised
+                when it ran, so the steps after it did not run either. See why:
+                `kubectl -n home-assistant logs deploy/home-assistant -c home-assistant
+                | grep 'Error executing script'`. "Invalid data for
+                call_service … not a valid option" means the action's data does
+                not match the service schema (fix the YAML in
+                values/microk8s.yaml or the UI automation); other errors are
+                usually an unavailable device or a template error. The
+                automation's trace in the HA UI shows the failing step.
+              runbook: "docs/operations/incident-2026-11-06-floor-correction-stale-presence.md"

@@ -1,0 +1,118 @@
+---
+# MetalLB Namespace Network Policies (Calico GlobalNetworkPolicy)
+#
+# Traffic model:
+#   - The controller manages IP address allocation, watches the Kubernetes
+#     API for Service resources, and runs an admission webhook on port 9443.
+#   - The speaker announces allocated IPs via ARP/NDP on the node network.
+#     It runs with hostNetwork: true, so Calico namespace-scoped policies
+#     do NOT apply to speaker pods — they bypass pod-network enforcement.
+#     This is inherent to L2 mode; the speaker must send raw ARP frames
+#     on the host interface.
+#   - Speakers coordinate via a memberlist protocol on port 7946 (TCP+UDP)
+#     for leader election among themselves.
+#   - Metrics are served over HTTPS on port 9120 (since 0.16; was HTTP
+#     7472). Nothing scrapes them today; the allow below keeps the path
+#     open for a future PodMonitor. Health probes use port 17472 and come
+#     from the kubelet on the host, which Calico does not filter.
+#
+# Scope: these policies cover the controller pod only. The speaker is
+# excluded because hostNetwork pods are not subject to Calico
+# namespaceSelector-based policies. The speaker's attack surface is
+# mitigated at the host level (read-only rootfs, dropped capabilities
+# except NET_ADMIN/NET_RAW/SYS_ADMIN, AppArmor unconfined by necessity).
+#
+# Apply after PR merge:
+#   kubectl apply -f argocd/metallb-system/metallb/resources/global-network-policy.yaml
+
+# Policy 0: Allow egress to Kubernetes API server (must precede deny-private)
+# Required for watching Service/Endpoint resources, leader election, and
+# admission webhook registration.
+apiVersion: crd.projectcalico.org/v1
+kind: GlobalNetworkPolicy
+metadata:
+  name: metallb-allow-kube-api
+spec:
+  namespaceSelector: kubernetes.io/metadata.name == 'metallb-system'
+  order: 40
+  types:
+    - Egress
+  egress:
+    - action: Allow
+      protocol: TCP
+      destination:
+        nets:
+          - 198.51.100.3/32
+        ports:
+          - 16443
+---
+# Policy A: Deny all TCP to private networks (defense-in-depth)
+# The controller only needs kube API and DNS. No lateral movement to
+# application namespaces should be possible.
+apiVersion: crd.projectcalico.org/v1
+kind: GlobalNetworkPolicy
+metadata:
+  name: metallb-deny-private
+spec:
+  namespaceSelector: kubernetes.io/metadata.name == 'metallb-system'
+  order: 50
+  types:
+    - Egress
+  egress:
+    - action: Deny
+      protocol: TCP
+      destination:
+        nets:
+          - 10.0.0.0/8
+          - 172.16.0.0/12
+          - 192.168.0.0/16
+        notPorts:
+          - 53    # DNS
+          - 7946  # memberlist (speaker coordination)
+---
+# Policy B: Allowlist for approved traffic
+#
+# Egress:
+#   - DNS (kube-dns via UDP)
+#
+# Ingress:
+#   - Prometheus metrics scraping from observability namespace
+#     (controller metrics on 9120, HTTPS)
+#   - Kubernetes API server calling the admission webhook on 9443
+apiVersion: crd.projectcalico.org/v1
+kind: GlobalNetworkPolicy
+metadata:
+  name: metallb-allow
+spec:
+  namespaceSelector: kubernetes.io/metadata.name == 'metallb-system'
+  order: 100
+  types:
+    - Egress
+    - Ingress
+  egress:
+    # DNS resolution
+    - action: Allow
+      protocol: UDP
+      destination:
+        selector: k8s-app == 'kube-dns'
+        namespaceSelector: kubernetes.io/metadata.name == 'kube-system'
+        ports:
+          - 53
+  ingress:
+    # Prometheus metrics scraping (controller metrics)
+    - action: Allow
+      protocol: TCP
+      source:
+        namespaceSelector: kubernetes.io/metadata.name == 'observability'
+      destination:
+        ports:
+          - 9120
+    # Kubernetes API server → admission webhook
+    - action: Allow
+      protocol: TCP
+      source:
+        nets:
+          - 198.51.100.3/32
+      destination:
+        ports:
+          - 9443

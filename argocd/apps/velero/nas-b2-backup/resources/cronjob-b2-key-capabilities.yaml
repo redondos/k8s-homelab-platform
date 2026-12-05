@@ -1,0 +1,141 @@
+# Weekly drift check for the B2 application keys in this namespace (#1877).
+#
+# Since 2026-12-02 no in-cluster B2 key may hard-delete: each is scoped to one
+# name prefix of bucket homelab-backups with listBuckets, listFiles,
+# readFiles, writeFiles only. A restic or Velero delete is then a hide, and
+# the bucket's 14-day lifecycle keeps it recoverable. That guarantee lives in
+# B2's key records, outside git; if a key is ever re-minted with deleteFiles
+# (or a broader scope), nothing else would notice. This job authorizes each
+# key, compares what B2 reports with the allow-list, and fails on any
+# difference, so BackupCronJobFailed (namespace velero) fires.
+#
+# It reads only what b2_authorize_account returns about the key itself
+# (capabilities, bucket, name prefix) and never prints key material.
+#
+# Not covered here: the immich key (immich/b2-backup-credentials) lives in
+# another namespace, and a Secret cannot be mounted across namespaces.
+apiVersion: batch/v1
+kind: CronJob
+metadata:
+  name: b2-key-capabilities
+  namespace: velero
+  labels:
+    app.kubernetes.io/name: b2-key-capabilities
+    app.kubernetes.io/component: cloud-backup
+    app.kubernetes.io/part-of: velero
+spec:
+  # Mondays 12:30 UTC: clear of the velero daily (02:00), nas-b2-backup
+  # (05:00) and cnpg-b2-backup (09:00).
+  schedule: "30 12 * * 1"
+  successfulJobsHistoryLimit: 3
+  failedJobsHistoryLimit: 3
+  concurrencyPolicy: Forbid
+  jobTemplate:
+    spec:
+      activeDeadlineSeconds: 300
+      backoffLimit: 1
+      template:
+        metadata:
+          labels:
+            app.kubernetes.io/name: b2-key-capabilities
+            app.kubernetes.io/component: cloud-backup
+            app.kubernetes.io/part-of: velero
+        spec:
+          securityContext:
+            runAsNonRoot: true
+            runAsUser: 65534
+            runAsGroup: 65534
+            seccompProfile:
+              type: RuntimeDefault
+          restartPolicy: Never
+          containers:
+            - name: check
+              image: docker.io/python:3.13.18-alpine3.24
+              command: ["python3", "-I", "-c"]
+              args:
+                - |
+                  import base64, configparser, json, sys, urllib.request
+
+                  ALLOWED = {"listBuckets", "listFiles", "readFiles", "writeFiles"}
+                  BUCKET = "homelab-backups"
+
+                  def read(p):
+                      return open(p).read().strip()
+
+                  def s3_file(p):
+                      c = configparser.ConfigParser()
+                      c.read(p)
+                      return c["default"]["aws_access_key_id"], c["default"]["aws_secret_access_key"]
+
+                  keys = [
+                      ("nas-b2-key", "nas-backups/",
+                       (read("/keys/nas/B2_ACCOUNT_ID"), read("/keys/nas/B2_ACCOUNT_KEY"))),
+                      ("cnpg-b2-key", "cnpg-backups/",
+                       (read("/keys/cnpg/B2_ACCOUNT_ID"), read("/keys/cnpg/B2_ACCOUNT_KEY"))),
+                      ("b2-velero-credentials", "velero/", s3_file("/keys/velero/cloud")),
+                  ]
+
+                  bad = 0
+                  for name, prefix, (kid, key) in keys:
+                      auth = base64.b64encode(f"{kid}:{key}".encode()).decode()
+                      req = urllib.request.Request(
+                          "https://api.backblazeb2.com/b2api/v4/b2_authorize_account",
+                          headers={"Authorization": "Basic " + auth})
+                      try:
+                          with urllib.request.urlopen(req, timeout=30) as r:
+                              a = json.load(r)["apiInfo"]["storageApi"]["allowed"]
+                      except Exception as e:
+                          print(f"FAIL {name}: authorize failed ({type(e).__name__})")
+                          bad += 1
+                          continue
+                      caps = set(a.get("capabilities") or [])
+                      problems = []
+                      if caps - ALLOWED:
+                          problems.append("extra " + ",".join(sorted(caps - ALLOWED)))
+                      if ALLOWED - caps:
+                          problems.append("missing " + ",".join(sorted(ALLOWED - caps)))
+                      buckets = [b.get("name") for b in a.get("buckets") or []]
+                      if buckets != [BUCKET]:
+                          problems.append(f"buckets {buckets}")
+                      if a.get("namePrefix") != prefix:
+                          problems.append(f"namePrefix {a.get('namePrefix')!r} != {prefix!r}")
+                      if problems:
+                          bad += 1
+                          print(f"FAIL {name}: " + "; ".join(problems))
+                      else:
+                          print(f"ok   {name}: {','.join(sorted(caps))} on {BUCKET}/{prefix}")
+
+                  sys.exit(1 if bad else 0)
+              volumeMounts:
+                - name: nas
+                  mountPath: /keys/nas
+                  readOnly: true
+                - name: cnpg
+                  mountPath: /keys/cnpg
+                  readOnly: true
+                - name: velero
+                  mountPath: /keys/velero
+                  readOnly: true
+              securityContext:
+                allowPrivilegeEscalation: false
+                readOnlyRootFilesystem: true
+                capabilities:
+                  drop:
+                    - ALL
+              resources:
+                requests:
+                  cpu: 10m
+                  memory: 32Mi
+                limits:
+                  cpu: 200m
+                  memory: 64Mi
+          volumes:
+            - name: nas
+              secret:
+                secretName: nas-b2-key
+            - name: cnpg
+              secret:
+                secretName: cnpg-b2-key
+            - name: velero
+              secret:
+                secretName: b2-velero-credentials

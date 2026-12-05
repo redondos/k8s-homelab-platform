@@ -1,0 +1,7390 @@
+- id: '1764877440536'
+  name: Lights up
+  entities:
+    light.living_room_bar_ceiling_1:
+      min_color_temp_kelvin: 2500
+      max_color_temp_kelvin: 6500
+      supported_color_modes:
+      - color_temp
+      - hs
+      color_mode: color_temp
+      brightness: 184
+      color_temp_kelvin: 2500
+      hs_color:
+      - 28.874
+      - 72.522
+      rgb_color:
+      - 255
+      - 159
+      - 70
+      xy_color:
+      - 0.546
+      - 0.389
+      friendly_name: Bar Ceiling 1
+      supported_features: 32
+      state: 'on'
+    number.bulb_rgbcw_3900e5_effect_speed:
+      min: 1
+      max: 100
+      step: 1
+      mode: slider
+      ip_address: 198.51.100.180
+      friendly_name: Upstairs spot 1 Effect speed
+      state: '87'
+    number.bulb_rgbcw_38f85f_effect_speed:
+      min: 1
+      max: 100
+      step: 1
+      mode: slider
+      ip_address: 198.51.100.215
+      friendly_name: Upstairs spot 2 Effect speed
+      state: '87'
+    number.bulb_rgbcw_38acb3_effect_speed:
+      min: 1
+      max: 100
+      step: 1
+      mode: slider
+      ip_address: 198.51.100.173
+      friendly_name: Bottom of stairs Effect speed
+      state: '80'
+    light.living_room_niche_under_stairs:
+      min_color_temp_kelvin: 2700
+      max_color_temp_kelvin: 6500
+      effect_list:
+      - blue_fade
+      - blue_strobe
+      - colorjump
+      - colorloop
+      - colorstrobe
+      - cyan_fade
+      - cyan_strobe
+      - gb_cross_fade
+      - green_fade
+      - green_strobe
+      - purple_fade
+      - purple_strobe
+      - rb_cross_fade
+      - red_fade
+      - red_strobe
+      - rg_cross_fade
+      - white_fade
+      - white_strobe
+      - yellow_fade
+      - yellow_strobe
+      - random
+      supported_color_modes:
+      - color_temp
+      - rgb
+      effect:
+      color_mode: color_temp
+      brightness: 255
+      color_temp_kelvin: 2700
+      hs_color:
+      - 28.395
+      - 65.723
+      rgb_color:
+      - 255
+      - 167
+      - 87
+      xy_color:
+      - 0.525
+      - 0.388
+      ip_address: 198.51.100.173
+      friendly_name: Niche under stairs
+      supported_features: 36
+      state: 'on'
+    number.bulb_rgbcw_ec82cc_effect_speed:
+      restored: true
+      min: 1
+      max: 100
+      step: 1
+      mode: slider
+      friendly_name: Effect speed
+      supported_features: 0
+      state: unavailable
+    light.living_room_pool_table_lamp:
+      min_color_temp_kelvin: 2000
+      max_color_temp_kelvin: 6535
+      effect_list:
+      - 'off'
+      - candle
+      - fire
+      - prism
+      - sparkle
+      - opal
+      - glisten
+      - underwater
+      - cosmos
+      - sunbeam
+      - enchant
+      - sunrise
+      - sunset
+      supported_color_modes:
+      - color_temp
+      - xy
+      effect: 'off'
+      color_mode: xy
+      brightness: 255
+      color_temp_kelvin:
+      hs_color:
+      - 27.523
+      - 42.745
+      rgb_color:
+      - 255
+      - 196
+      - 146
+      xy_color:
+      - 0.4462
+      - 0.3735
+      mode: normal
+      dynamics: none
+      friendly_name: Pool table lamp
+      supported_features: 44
+      state: 'on'
+    light.living_room_round_ceiling_lamps:
+      supported_color_modes:
+      - brightness
+      color_mode: brightness
+      brightness: 255
+      device_id: '2'
+      zone_id: '1'
+      friendly_name: Round ceiling lamps
+      supported_features: 32
+      state: 'on'
+    light.living_room_black_mirror:
+      supported_color_modes:
+      - brightness
+      color_mode: brightness
+      brightness: 255
+      device_id: '5'
+      zone_id: '2'
+      friendly_name: Black mirror
+      supported_features: 32
+      state: 'on'
+    light.terrace_corner_led_floor_lamp:
+      supported_color_modes:
+      - hs
+      - white
+      color_mode: hs
+      brightness: 3
+      hs_color:
+      - 9
+      - 67.1
+      rgb_color:
+      - 255
+      - 110
+      - 84
+      xy_color:
+      - 0.589
+      - 0.329
+      friendly_name: Corner LED floor lamp
+      supported_features: 0
+      state: 'on'
+    light.living_room_white_couch_floor_light_1:
+      min_color_temp_kelvin: 2000
+      max_color_temp_kelvin: 6535
+      effect_list:
+      - 'off'
+      - candle
+      - fire
+      - prism
+      - sparkle
+      - opal
+      - glisten
+      - underwater
+      - cosmos
+      - sunbeam
+      - enchant
+      - sunrise
+      - sunset
+      supported_color_modes:
+      - color_temp
+      - xy
+      effect: 'off'
+      color_mode: color_temp
+      brightness: 255
+      color_temp_kelvin: 2000
+      hs_color:
+      - 30.601
+      - 94.547
+      rgb_color:
+      - 255
+      - 137
+      - 14
+      xy_color:
+      - 0.598
+      - 0.383
+      mode: normal
+      dynamics: none
+      friendly_name: White couch floor light 1
+      supported_features: 44
+      state: 'on'
+    light.living_room_white_couch_floor_light_2:
+      min_color_temp_kelvin: 2000
+      max_color_temp_kelvin: 6535
+      effect_list:
+      - 'off'
+      - candle
+      - fire
+      - prism
+      - sparkle
+      - opal
+      - glisten
+      - underwater
+      - cosmos
+      - sunbeam
+      - enchant
+      - sunrise
+      - sunset
+      supported_color_modes:
+      - color_temp
+      - xy
+      effect: 'off'
+      color_mode: color_temp
+      brightness: 255
+      color_temp_kelvin: 2000
+      hs_color:
+      - 30.601
+      - 94.547
+      rgb_color:
+      - 255
+      - 137
+      - 14
+      xy_color:
+      - 0.598
+      - 0.383
+      mode: normal
+      dynamics: none
+      friendly_name: White couch floor light 2
+      supported_features: 44
+      state: 'on'
+    light.terrace_red_couch_floor_light_1:
+      min_color_temp_kelvin: 2000
+      max_color_temp_kelvin: 6535
+      effect_list:
+      - 'off'
+      - candle
+      - fire
+      - prism
+      - sparkle
+      - opal
+      - glisten
+      - underwater
+      - cosmos
+      - sunbeam
+      - enchant
+      - sunrise
+      - sunset
+      supported_color_modes:
+      - color_temp
+      - xy
+      effect:
+      color_mode:
+      brightness:
+      color_temp_kelvin:
+      hs_color:
+      rgb_color:
+      xy_color:
+      mode: normal
+      dynamics: none
+      friendly_name: Red couch floor light 1
+      supported_features: 44
+      state: 'off'
+    light.terrace_red_couch_floor_light_2:
+      min_color_temp_kelvin: 2000
+      max_color_temp_kelvin: 6535
+      effect_list:
+      - 'off'
+      - candle
+      - fire
+      - prism
+      - sparkle
+      - opal
+      - glisten
+      - underwater
+      - cosmos
+      - sunbeam
+      - enchant
+      - sunrise
+      - sunset
+      supported_color_modes:
+      - color_temp
+      - xy
+      effect:
+      color_mode:
+      brightness:
+      color_temp_kelvin:
+      hs_color:
+      rgb_color:
+      xy_color:
+      mode: normal
+      dynamics: none
+      friendly_name: Red couch floor light 2
+      supported_features: 44
+      state: 'off'
+    light.office_monitor_lightstrip:
+      min_color_temp_kelvin: 2000
+      max_color_temp_kelvin: 6535
+      effect_list:
+      - 'off'
+      - candle
+      - fire
+      - prism
+      - sparkle
+      - opal
+      - glisten
+      - underwater
+      - cosmos
+      - sunbeam
+      - enchant
+      - sunrise
+      - sunset
+      supported_color_modes:
+      - color_temp
+      - xy
+      effect: 'off'
+      color_mode: color_temp
+      brightness: 255
+      color_temp_kelvin: 2732
+      hs_color:
+      - 28.327
+      - 64.71
+      rgb_color:
+      - 255
+      - 168
+      - 90
+      xy_color:
+      - 0.522
+      - 0.387
+      mode: normal
+      dynamics: none
+      friendly_name: Monitor lightstrip
+      supported_features: 44
+      state: 'on'
+    light.bedroom_1_night_table_lamp_left:
+      min_color_temp_kelvin: 2000
+      max_color_temp_kelvin: 6535
+      effect_list:
+      - 'off'
+      - candle
+      - fire
+      - prism
+      - sparkle
+      - opal
+      - glisten
+      - underwater
+      - cosmos
+      - sunbeam
+      - enchant
+      - sunrise
+      - sunset
+      supported_color_modes:
+      - color_temp
+      - xy
+      effect: 'off'
+      color_mode: color_temp
+      brightness: 255
+      color_temp_kelvin: 5025
+      hs_color:
+      - 27.028
+      - 18.905
+      rgb_color:
+      - 255
+      - 229
+      - 207
+      xy_color:
+      - 0.37
+      - 0.35
+      mode: normal
+      dynamics: none
+      friendly_name: Night table lamp left
+      supported_features: 44
+      state: 'on'
+    light.bedroom_1_night_table_lamp_right:
+      min_color_temp_kelvin: 2000
+      max_color_temp_kelvin: 6535
+      effect_list:
+      - 'off'
+      - candle
+      - fire
+      - prism
+      - sparkle
+      - opal
+      - glisten
+      - underwater
+      - cosmos
+      - sunbeam
+      - enchant
+      - sunrise
+      - sunset
+      supported_color_modes:
+      - color_temp
+      - xy
+      effect: 'off'
+      color_mode: color_temp
+      brightness: 255
+      color_temp_kelvin: 5025
+      hs_color:
+      - 27.028
+      - 18.905
+      rgb_color:
+      - 255
+      - 229
+      - 207
+      xy_color:
+      - 0.37
+      - 0.35
+      mode: normal
+      dynamics: none
+      friendly_name: Night table lamp right
+      supported_features: 44
+      state: 'on'
+    light.terrace_cold_plunge_wall_lamp:
+      supported_color_modes:
+      - brightness
+      color_mode: brightness
+      brightness: 255
+      friendly_name: Cold plunge wall lamp
+      supported_features: 0
+      state: 'on'
+    light.office_mushroom_lamp:
+      supported_color_modes:
+      - onoff
+      color_mode: onoff
+      friendly_name: Mushroom lamp
+      supported_features: 0
+      state: 'on'
+    light.upstairs_hallway_spot_3:
+      min_color_temp_kelvin: 1801
+      max_color_temp_kelvin: 6535
+      supported_color_modes:
+      - color_temp
+      - hs
+      color_mode: color_temp
+      brightness: 3
+      color_temp_kelvin: 3389
+      hs_color:
+      - 27.291
+      - 47.241
+      rgb_color:
+      - 255
+      - 189
+      - 135
+      xy_color:
+      - 0.462
+      - 0.375
+      friendly_name: Upstairs spot 3
+      supported_features: 32
+      state: 'on'
+    light.living_room_bar_led:
+      min_color_temp_kelvin: 2127
+      max_color_temp_kelvin: 6535
+      supported_color_modes:
+      - color_temp
+      - hs
+      - xy
+      color_mode: hs
+      brightness: 255
+      color_temp_kelvin:
+      hs_color:
+      - 42.52
+      - 31.89
+      rgb_color:
+      - 255
+      - 231
+      - 174
+      xy_color:
+      - 0.395
+      - 0.386
+      friendly_name: Bar LED
+      supported_features: 32
+      state: 'on'
+    light.living_room_mirror_picture_light_1:
+      min_color_temp_kelvin: 1801
+      max_color_temp_kelvin: 6535
+      supported_color_modes:
+      - color_temp
+      - hs
+      color_mode: color_temp
+      brightness: 255
+      color_temp_kelvin: 3389
+      hs_color:
+      - 27.291
+      - 47.241
+      rgb_color:
+      - 255
+      - 189
+      - 135
+      xy_color:
+      - 0.462
+      - 0.375
+      friendly_name: Mirror picture light 1
+      supported_features: 32
+      state: 'on'
+    light.living_room_mirror_picture_light_2:
+      min_color_temp_kelvin: 1801
+      max_color_temp_kelvin: 6535
+      supported_color_modes:
+      - color_temp
+      - hs
+      color_mode: color_temp
+      brightness: 255
+      color_temp_kelvin: 3389
+      hs_color:
+      - 27.291
+      - 47.241
+      rgb_color:
+      - 255
+      - 189
+      - 135
+      xy_color:
+      - 0.462
+      - 0.375
+      friendly_name: Mirror picture light 2
+      supported_features: 32
+      state: 'on'
+    light.living_room_bar_ceiling_2:
+      min_color_temp_kelvin: 1801
+      max_color_temp_kelvin: 6535
+      supported_color_modes:
+      - color_temp
+      - hs
+      color_mode: color_temp
+      brightness: 184
+      color_temp_kelvin: 2702
+      hs_color:
+      - 28.391
+      - 65.659
+      rgb_color:
+      - 255
+      - 167
+      - 88
+      xy_color:
+      - 0.524
+      - 0.388
+      friendly_name: Bar Ceiling 2
+      supported_features: 32
+      state: 'on'
+    light.living_room_bathroom_entrance_floor_lamp:
+      min_color_temp_kelvin: 2000
+      max_color_temp_kelvin: 6535
+      effect_list:
+      - 'off'
+      - candle
+      - fire
+      - prism
+      - sparkle
+      - opal
+      - glisten
+      - underwater
+      - cosmos
+      - sunbeam
+      - enchant
+      - sunrise
+      - sunset
+      supported_color_modes:
+      - color_temp
+      - xy
+      effect: 'off'
+      color_mode: color_temp
+      brightness: 255
+      color_temp_kelvin: 2000
+      hs_color:
+      - 30.601
+      - 94.547
+      rgb_color:
+      - 255
+      - 137
+      - 14
+      xy_color:
+      - 0.598
+      - 0.383
+      mode: normal
+      dynamics: none
+      friendly_name: Bathroom entrance floor lamp
+      supported_features: 44
+      state: 'on'
+    light.living_room_ceiling_spot_1:
+      min_color_temp_kelvin: 2000
+      max_color_temp_kelvin: 6535
+      effect_list:
+      - 'off'
+      - candle
+      - fire
+      - prism
+      - sparkle
+      - opal
+      - glisten
+      - underwater
+      - cosmos
+      - sunbeam
+      - enchant
+      - sunrise
+      - sunset
+      supported_color_modes:
+      - color_temp
+      - xy
+      effect: 'off'
+      color_mode: color_temp
+      brightness: 255
+      color_temp_kelvin: 2732
+      hs_color:
+      - 28.327
+      - 64.71
+      rgb_color:
+      - 255
+      - 168
+      - 90
+      xy_color:
+      - 0.522
+      - 0.387
+      mode: normal
+      dynamics: none
+      friendly_name: Ceiling spot 1
+      supported_features: 44
+      state: 'on'
+    light.living_room_ceiling_spot_2:
+      min_color_temp_kelvin: 1801
+      max_color_temp_kelvin: 6535
+      supported_color_modes:
+      - color_temp
+      - hs
+      color_mode: color_temp
+      brightness: 255
+      color_temp_kelvin: 2702
+      hs_color:
+      - 28.391
+      - 65.659
+      rgb_color:
+      - 255
+      - 167
+      - 88
+      xy_color:
+      - 0.524
+      - 0.388
+      friendly_name: Ceiling spot 2
+      supported_features: 32
+      state: 'on'
+    light.living_room_ceiling_spot_3:
+      min_color_temp_kelvin: 1801
+      max_color_temp_kelvin: 6535
+      supported_color_modes:
+      - color_temp
+      - hs
+      color_mode: color_temp
+      brightness: 255
+      color_temp_kelvin: 2702
+      hs_color:
+      - 28.391
+      - 65.659
+      rgb_color:
+      - 255
+      - 167
+      - 88
+      xy_color:
+      - 0.524
+      - 0.388
+      friendly_name: Ceiling spot 3
+      supported_features: 32
+      state: 'on'
+    light.living_room_ceiling_spot_4:
+      min_color_temp_kelvin: 1801
+      max_color_temp_kelvin: 6535
+      supported_color_modes:
+      - color_temp
+      - hs
+      color_mode: color_temp
+      brightness: 255
+      color_temp_kelvin: 2702
+      hs_color:
+      - 28.391
+      - 65.659
+      rgb_color:
+      - 255
+      - 167
+      - 88
+      xy_color:
+      - 0.524
+      - 0.388
+      friendly_name: Ceiling spot 4
+      supported_features: 32
+      state: 'on'
+    light.living_room_ceiling_spot_5:
+      min_color_temp_kelvin: 2700
+      max_color_temp_kelvin: 6500
+      effect_list:
+      - blue_fade
+      - blue_strobe
+      - colorjump
+      - colorloop
+      - colorstrobe
+      - cyan_fade
+      - cyan_strobe
+      - cycle_rgb
+      - cycle_seven_colors
+      - gb_cross_fade
+      - green_fade
+      - green_strobe
+      - purple_fade
+      - purple_strobe
+      - rb_cross_fade
+      - red_fade
+      - red_strobe
+      - rg_cross_fade
+      - rgb_cross_fade
+      - white_fade
+      - white_strobe
+      - yellow_fade
+      - yellow_strobe
+      - random
+      supported_color_modes:
+      - color_temp
+      - rgb
+      effect:
+      color_mode: color_temp
+      brightness: 255
+      color_temp_kelvin: 2700
+      hs_color:
+      - 28.395
+      - 65.723
+      rgb_color:
+      - 255
+      - 167
+      - 87
+      xy_color:
+      - 0.525
+      - 0.388
+      ip_address: 198.51.100.216
+      friendly_name: Ceiling spot 5
+      supported_features: 36
+      state: 'on'
+    light.living_room_ceiling_spot_6:
+      min_color_temp_kelvin: 1801
+      max_color_temp_kelvin: 6535
+      supported_color_modes:
+      - color_temp
+      - hs
+      color_mode: color_temp
+      brightness: 255
+      color_temp_kelvin: 2702
+      hs_color:
+      - 28.391
+      - 65.659
+      rgb_color:
+      - 255
+      - 167
+      - 88
+      xy_color:
+      - 0.524
+      - 0.388
+      friendly_name: Ceiling spot 6
+      supported_features: 32
+      state: 'on'
+    light.living_room_moroccan_lamp:
+      restored: true
+      supported_color_modes:
+      - brightness
+      friendly_name: Moroccan lamp
+      supported_features: 32
+      state: unavailable
+    light.stairs_lamp:
+      min_color_temp_kelvin: 2700
+      max_color_temp_kelvin: 6500
+      effect_list:
+      - blue_fade
+      - blue_strobe
+      - colorjump
+      - colorloop
+      - colorstrobe
+      - cyan_fade
+      - cyan_strobe
+      - cycle_rgb
+      - cycle_seven_colors
+      - gb_cross_fade
+      - green_fade
+      - green_strobe
+      - purple_fade
+      - purple_strobe
+      - rb_cross_fade
+      - red_fade
+      - red_strobe
+      - rg_cross_fade
+      - rgb_cross_fade
+      - white_fade
+      - white_strobe
+      - yellow_fade
+      - yellow_strobe
+      - random
+      supported_color_modes:
+      - color_temp
+      - rgb
+      effect:
+      color_mode: color_temp
+      brightness: 255
+      color_temp_kelvin: 2700
+      hs_color:
+      - 28.395
+      - 65.723
+      rgb_color:
+      - 255
+      - 167
+      - 87
+      xy_color:
+      - 0.525
+      - 0.388
+      ip_address: 198.51.100.166
+      friendly_name: Stairs lamp
+      supported_features: 36
+      state: 'on'
+    light.terrace_hot_tub_wall_lamp:
+      supported_color_modes:
+      - brightness
+      color_mode: brightness
+      brightness: 255
+      friendly_name: Hot tub wall lamp
+      supported_features: 0
+      state: 'on'
+    light.upstairs_hallway_spot_1:
+      min_color_temp_kelvin: 2700
+      max_color_temp_kelvin: 6500
+      effect_list:
+      - blue_fade
+      - blue_strobe
+      - colorjump
+      - colorloop
+      - colorstrobe
+      - cyan_fade
+      - cyan_strobe
+      - cycle_rgb
+      - cycle_seven_colors
+      - gb_cross_fade
+      - green_fade
+      - green_strobe
+      - purple_fade
+      - purple_strobe
+      - rb_cross_fade
+      - red_fade
+      - red_strobe
+      - rg_cross_fade
+      - rgb_cross_fade
+      - white_fade
+      - white_strobe
+      - yellow_fade
+      - yellow_strobe
+      - random
+      supported_color_modes:
+      - color_temp
+      - rgb
+      effect:
+      color_mode:
+      brightness:
+      color_temp_kelvin:
+      hs_color:
+      rgb_color:
+      xy_color:
+      ip_address: 198.51.100.180
+      friendly_name: Upstairs spot 1
+      supported_features: 36
+      state: 'off'
+    light.stairs_middle_lamp:
+      min_color_temp_kelvin: 1801
+      max_color_temp_kelvin: 6535
+      supported_color_modes:
+      - color_temp
+      - hs
+      color_mode: color_temp
+      brightness: 255
+      color_temp_kelvin: 2702
+      hs_color:
+      - 28.391
+      - 65.659
+      rgb_color:
+      - 255
+      - 167
+      - 88
+      xy_color:
+      - 0.524
+      - 0.388
+      friendly_name: Middle of stairs
+      supported_features: 32
+      state: 'on'
+    light.living_room_bar_ceiling_1_2:
+      state: 'on'
+      brightness: 255
+    light.moroccan_lamp:
+      state: 'on'
+      brightness: 255
+    light.pool_zone:
+      state: 'on'
+      brightness: 255
+    light.smart_rgbtw_bulb:
+      state: 'on'
+      brightness: 255
+  icon: mdi:white-balance-sunny
+  metadata: {}
+- id: '1765041753502'
+  name: Sunset
+  entities:
+    light.living_room_bar_ceiling_1:
+      min_color_temp_kelvin: 2500
+      max_color_temp_kelvin: 6500
+      supported_color_modes:
+      - color_temp
+      - hs
+      color_mode: color_temp
+      brightness: 18
+      color_temp_kelvin: 2500
+      hs_color:
+      - 28.874
+      - 72.522
+      rgb_color:
+      - 255
+      - 159
+      - 70
+      xy_color:
+      - 0.546
+      - 0.389
+      friendly_name: Bar ceiling 1
+      supported_features: 32
+      state: 'on'
+    number.bulb_rgbcw_3900e5_effect_speed:
+      min: 1
+      max: 100
+      step: 1
+      mode: slider
+      ip_address: 198.51.100.33
+      friendly_name: Ceiling spot 1 Effect speed
+      state: '87'
+    number.bulb_rgbcw_38f85f_effect_speed:
+      min: 1
+      max: 100
+      step: 1
+      mode: slider
+      ip_address: 198.51.100.26
+      friendly_name: Ceiling spot 2 Effect speed
+      state: '87'
+    number.bulb_rgbcw_38acb3_effect_speed:
+      min: 1
+      max: 100
+      step: 1
+      mode: slider
+      ip_address: 198.51.100.61
+      friendly_name: Ceiling spot 3 Effect speed
+      state: '87'
+    light.living_room_niche_under_stairs:
+      min_color_temp_kelvin: 2700
+      max_color_temp_kelvin: 6500
+      effect_list:
+      - blue_fade
+      - blue_strobe
+      - colorjump
+      - colorloop
+      - colorstrobe
+      - cyan_fade
+      - cyan_strobe
+      - cycle_rgb
+      - cycle_seven_colors
+      - gb_cross_fade
+      - green_fade
+      - green_strobe
+      - purple_fade
+      - purple_strobe
+      - rb_cross_fade
+      - red_fade
+      - red_strobe
+      - rg_cross_fade
+      - rgb_cross_fade
+      - white_fade
+      - white_strobe
+      - yellow_fade
+      - yellow_strobe
+      - random
+      supported_color_modes:
+      - color_temp
+      - rgb
+      effect:
+      color_mode: color_temp
+      brightness: 255
+      color_temp_kelvin: 2700
+      hs_color:
+      - 28.395
+      - 65.723
+      rgb_color:
+      - 255
+      - 167
+      - 87
+      xy_color:
+      - 0.525
+      - 0.388
+      ip_address: 198.51.100.61
+      friendly_name: Ceiling spot 3
+      supported_features: 36
+      state: 'on'
+    number.bulb_rgbcw_ec6670_effect_speed:
+      restored: true
+      min: 1
+      max: 100
+      step: 1
+      mode: slider
+      friendly_name: Effect speed
+      supported_features: 0
+      state: unavailable
+    number.bulb_rgbcw_ec82cc_effect_speed:
+      min: 1
+      max: 100
+      step: 1
+      mode: slider
+      ip_address: 198.51.100.41
+      friendly_name: Ceiling spot 6 Effect speed
+      state: '87'
+    light.living_room_pool_table_lamp:
+      min_color_temp_kelvin: 2000
+      max_color_temp_kelvin: 6535
+      effect_list:
+      - 'off'
+      - candle
+      - fire
+      - prism
+      - sparkle
+      - opal
+      - glisten
+      - underwater
+      - cosmos
+      - sunbeam
+      - enchant
+      - sunrise
+      - sunset
+      supported_color_modes:
+      - color_temp
+      - xy
+      effect: 'off'
+      color_mode: color_temp
+      brightness: 18
+      color_temp_kelvin: 2000
+      hs_color:
+      - 30.601
+      - 94.547
+      rgb_color:
+      - 255
+      - 137
+      - 14
+      xy_color:
+      - 0.598
+      - 0.383
+      mode: normal
+      dynamics: none
+      friendly_name: Pool table ceiling lamp
+      supported_features: 44
+      state: 'on'
+    light.living_room_round_ceiling_lamps:
+      supported_color_modes:
+      - brightness
+      color_mode: brightness
+      brightness: 17
+      device_id: '2'
+      zone_id: '1'
+      friendly_name: Living Room Ceiling
+      supported_features: 32
+      state: 'on'
+    light.living_room_black_mirror:
+      supported_color_modes:
+      - brightness
+      color_mode: brightness
+      brightness: 17
+      device_id: '5'
+      zone_id: '2'
+      friendly_name: Living Room Mirror
+      supported_features: 32
+      state: 'on'
+    light.terrace_corner_led_floor_lamp:
+      supported_color_modes:
+      - hs
+      - white
+      color_mode: hs
+      brightness: 3
+      hs_color:
+      - 9
+      - 67.1
+      rgb_color:
+      - 255
+      - 110
+      - 84
+      xy_color:
+      - 0.589
+      - 0.329
+      friendly_name: Corner LED floor lamp
+      supported_features: 0
+      state: 'on'
+    light.living_room_white_couch_floor_light_1:
+      min_color_temp_kelvin: 2000
+      max_color_temp_kelvin: 6535
+      effect_list:
+      - 'off'
+      - candle
+      - fire
+      - prism
+      - sparkle
+      - opal
+      - glisten
+      - underwater
+      - cosmos
+      - sunbeam
+      - enchant
+      - sunrise
+      - sunset
+      supported_color_modes:
+      - color_temp
+      - xy
+      effect: 'off'
+      color_mode: color_temp
+      brightness: 13
+      color_temp_kelvin: 2000
+      hs_color:
+      - 30.601
+      - 94.547
+      rgb_color:
+      - 255
+      - 137
+      - 14
+      xy_color:
+      - 0.598
+      - 0.383
+      mode: normal
+      dynamics: none
+      friendly_name: Hue Play 1
+      supported_features: 44
+      state: 'on'
+    light.living_room_white_couch_floor_light_2:
+      min_color_temp_kelvin: 2000
+      max_color_temp_kelvin: 6535
+      effect_list:
+      - 'off'
+      - candle
+      - fire
+      - prism
+      - sparkle
+      - opal
+      - glisten
+      - underwater
+      - cosmos
+      - sunbeam
+      - enchant
+      - sunrise
+      - sunset
+      supported_color_modes:
+      - color_temp
+      - xy
+      effect: 'off'
+      color_mode: xy
+      brightness: 13
+      color_temp_kelvin:
+      hs_color:
+      - 276.923
+      - 40.784
+      rgb_color:
+      - 215
+      - 151
+      - 255
+      xy_color:
+      - 0.313
+      - 0.21
+      mode: normal
+      dynamics: none
+      friendly_name: Hue Play 2
+      supported_features: 44
+      state: 'on'
+    light.terrace_red_couch_floor_light_1:
+      min_color_temp_kelvin: 2000
+      max_color_temp_kelvin: 6535
+      effect_list:
+      - 'off'
+      - candle
+      - fire
+      - prism
+      - sparkle
+      - opal
+      - glisten
+      - underwater
+      - cosmos
+      - sunbeam
+      - enchant
+      - sunrise
+      - sunset
+      supported_color_modes:
+      - color_temp
+      - xy
+      effect: 'off'
+      color_mode: color_temp
+      brightness: 13
+      color_temp_kelvin: 2000
+      hs_color:
+      - 30.601
+      - 94.547
+      rgb_color:
+      - 255
+      - 137
+      - 14
+      xy_color:
+      - 0.598
+      - 0.383
+      mode: normal
+      dynamics: none
+      friendly_name: Hue Play 3
+      supported_features: 44
+      state: 'on'
+    light.terrace_red_couch_floor_light_2:
+      min_color_temp_kelvin: 2000
+      max_color_temp_kelvin: 6535
+      effect_list:
+      - 'off'
+      - candle
+      - fire
+      - prism
+      - sparkle
+      - opal
+      - glisten
+      - underwater
+      - cosmos
+      - sunbeam
+      - enchant
+      - sunrise
+      - sunset
+      supported_color_modes:
+      - color_temp
+      - xy
+      effect: 'off'
+      color_mode: xy
+      brightness: 13
+      color_temp_kelvin:
+      hs_color:
+      - 276.923
+      - 40.784
+      rgb_color:
+      - 215
+      - 151
+      - 255
+      xy_color:
+      - 0.313
+      - 0.21
+      mode: normal
+      dynamics: none
+      friendly_name: Hue Play 4
+      supported_features: 44
+      state: 'on'
+    light.office_monitor_lightstrip:
+      min_color_temp_kelvin: 2000
+      max_color_temp_kelvin: 6535
+      effect_list:
+      - 'off'
+      - candle
+      - fire
+      - prism
+      - sparkle
+      - opal
+      - glisten
+      - underwater
+      - cosmos
+      - sunbeam
+      - enchant
+      - sunrise
+      - sunset
+      supported_color_modes:
+      - color_temp
+      - xy
+      effect:
+      color_mode:
+      brightness:
+      color_temp_kelvin:
+      hs_color:
+      rgb_color:
+      xy_color:
+      mode: normal
+      dynamics: none
+      friendly_name: Hue lightstrip
+      supported_features: 44
+      state: 'off'
+    light.bedroom_1_night_table_lamp_left:
+      min_color_temp_kelvin: 2000
+      max_color_temp_kelvin: 6535
+      effect_list:
+      - 'off'
+      - candle
+      - fire
+      - prism
+      - sparkle
+      - opal
+      - glisten
+      - underwater
+      - cosmos
+      - sunbeam
+      - enchant
+      - sunrise
+      - sunset
+      supported_color_modes:
+      - color_temp
+      - xy
+      effect: 'off'
+      color_mode: color_temp
+      brightness: 102
+      color_temp_kelvin: 3521
+      hs_color:
+      - 27.152
+      - 44.32
+      rgb_color:
+      - 255
+      - 193
+      - 142
+      xy_color:
+      - 0.452
+      - 0.373
+      mode: normal
+      dynamics: none
+      friendly_name: Night table lamp (left)
+      supported_features: 44
+      state: 'on'
+    light.bedroom_1_night_table_lamp_right:
+      min_color_temp_kelvin: 2000
+      max_color_temp_kelvin: 6535
+      effect_list:
+      - 'off'
+      - candle
+      - fire
+      - prism
+      - sparkle
+      - opal
+      - glisten
+      - underwater
+      - cosmos
+      - sunbeam
+      - enchant
+      - sunrise
+      - sunset
+      supported_color_modes:
+      - color_temp
+      - xy
+      effect: 'off'
+      color_mode: color_temp
+      brightness: 102
+      color_temp_kelvin: 3521
+      hs_color:
+      - 27.152
+      - 44.32
+      rgb_color:
+      - 255
+      - 193
+      - 142
+      xy_color:
+      - 0.452
+      - 0.373
+      mode: normal
+      dynamics: none
+      friendly_name: Night table lamp (right)
+      supported_features: 44
+      state: 'on'
+    light.terrace_cold_plunge_wall_lamp:
+      supported_color_modes:
+      - brightness
+      color_mode: brightness
+      brightness: 3
+      friendly_name: Cold plunge light
+      supported_features: 0
+      state: 'on'
+    number.bulb_rgbcw_dc893d_effect_speed:
+      min: 1
+      max: 100
+      step: 1
+      mode: slider
+      ip_address: 198.51.100.34
+      friendly_name: Wall lamp 1 Effect speed
+      state: '87'
+    light.living_room_bar_ceiling_2:
+      min_color_temp_kelvin: 2500
+      max_color_temp_kelvin: 6500
+      supported_color_modes:
+      - color_temp
+      - hs
+      color_mode: color_temp
+      brightness: 255
+      color_temp_kelvin: 2500
+      hs_color:
+      - 28.874
+      - 72.522
+      rgb_color:
+      - 255
+      - 159
+      - 70
+      xy_color:
+      - 0.546
+      - 0.389
+      friendly_name: Bar ceiling 2
+      supported_features: 32
+      state: 'on'
+    light.living_room_bathroom_entrance_floor_lamp:
+      min_color_temp_kelvin: 2000
+      max_color_temp_kelvin: 6535
+      effect_list:
+      - 'off'
+      - candle
+      - fire
+      - prism
+      - sparkle
+      - opal
+      - glisten
+      - underwater
+      - cosmos
+      - sunbeam
+      - enchant
+      - sunrise
+      - sunset
+      supported_color_modes:
+      - color_temp
+      - xy
+      effect: 'off'
+      color_mode: color_temp
+      brightness: 13
+      color_temp_kelvin: 2000
+      hs_color:
+      - 30.601
+      - 94.547
+      rgb_color:
+      - 255
+      - 137
+      - 14
+      xy_color:
+      - 0.598
+      - 0.383
+      mode: normal
+      dynamics: none
+      friendly_name: Bathroom entrance floor lamp
+      supported_features: 44
+      state: 'on'
+    light.living_room_moroccan_lamp:
+      supported_color_modes:
+      - brightness
+      color_mode: brightness
+      brightness: 13
+      friendly_name: Moroccan lamp
+      supported_features: 32
+      state: 'on'
+    light.bedroom_1_hue_lights:
+      min_color_temp_kelvin: 2000
+      max_color_temp_kelvin: 6535
+      supported_color_modes:
+      - color_temp
+      - xy
+      color_mode: color_temp
+      brightness: 102
+      color_temp_kelvin: 3521
+      hs_color:
+      - 27.152
+      - 44.32
+      rgb_color:
+      - 255
+      - 193
+      - 142
+      xy_color:
+      - 0.452
+      - 0.373
+      is_hue_group: true
+      hue_scenes: []
+      hue_type: room
+      lights:
+      - Bedroom right
+      - Bedroom left
+      entity_id:
+      - light.bedroom_1_night_table_lamp_left
+      - light.bedroom_1_night_table_lamp_right
+      dynamics: false
+      icon: mdi:lightbulb-group
+      friendly_name: Bedroom 1 Hue lights
+      supported_features: 40
+      state: 'on'
+    light.living_room_bar_led:
+      state: 'on'
+      brightness: 17
+    light.living_room_ceiling_spot_1:
+      state: 'on'
+      brightness: 77
+    light.living_room_ceiling_spot_2:
+      state: 'on'
+      brightness: 17
+    light.living_room_ceiling_spot_3:
+      state: 'on'
+      brightness: 17
+    light.living_room_ceiling_spot_4:
+      state: 'on'
+      brightness: 17
+    light.living_room_ceiling_spot_5:
+      state: 'on'
+      brightness: 17
+    light.living_room_ceiling_spot_6:
+      state: 'on'
+      brightness: 17
+    light.living_room_mirror_picture_light_1:
+      state: 'on'
+      brightness: 17
+    light.living_room_mirror_picture_light_2:
+      state: 'on'
+      brightness: 17
+    light.stairs_lamp:
+      state: 'on'
+      brightness: 17
+    light.terrace_hot_tub_wall_lamp:
+      state: 'on'
+      brightness: 8
+    light.upstairs_hallway_spot_1:
+      state: 'on'
+      brightness: 17
+    light.upstairs_hallway_spot_3:
+      state: 'on'
+      brightness: 17
+    light.stairs_middle_lamp:
+      state: 'on'
+      brightness: 17
+    light.living_room_bar_ceiling_1_2:
+      state: 'on'
+      brightness: 17
+    light.moroccan_lamp:
+      state: 'on'
+      brightness: 17
+    light.pool_zone:
+      state: 'on'
+      brightness: 17
+    light.smart_rgbtw_bulb:
+      state: 'on'
+      brightness: 17
+  icon: mdi:alien
+  metadata: {}
+- id: '1765064393069'
+  name: Lights out
+  entities:
+    light.living_room_ceiling_spot_1:
+      state: 'on'
+      brightness: 128
+    light.living_room_ceiling_spot_2:
+      state: 'on'
+      brightness: 128
+    light.living_room_ceiling_spot_3:
+      state: 'on'
+      brightness: 77
+    light.living_room_bar_ceiling_1:
+      state: 'off'
+    light.living_room_niche_under_stairs:
+      state: 'off'
+    light.living_room_pool_table_lamp:
+      state: 'off'
+    light.living_room_round_ceiling_lamps:
+      state: 'off'
+    light.living_room_black_mirror:
+      state: 'off'
+    light.terrace_corner_led_floor_lamp:
+      state: 'off'
+    light.living_room_white_couch_floor_light_1:
+      state: 'off'
+    light.living_room_white_couch_floor_light_2:
+      state: 'off'
+    light.terrace_red_couch_floor_light_1:
+      state: 'off'
+    light.terrace_red_couch_floor_light_2:
+      state: 'off'
+    light.office_monitor_lightstrip:
+      state: 'off'
+    light.bedroom_1_night_table_lamp_left:
+      state: 'off'
+    light.bedroom_1_night_table_lamp_right:
+      state: 'off'
+    light.terrace_cold_plunge_wall_lamp:
+      state: 'off'
+    light.living_room_bar_ceiling_2:
+      state: 'off'
+    light.living_room_bathroom_entrance_floor_lamp:
+      state: 'off'
+    light.office_mushroom_lamp:
+      state: 'off'
+    light.living_room_bar_led:
+      state: 'off'
+    light.living_room_ceiling_spot_4:
+      state: 'off'
+    light.living_room_ceiling_spot_5:
+      state: 'off'
+    light.living_room_ceiling_spot_6:
+      state: 'off'
+    light.living_room_mirror_picture_light_1:
+      state: 'off'
+    light.living_room_mirror_picture_light_2:
+      state: 'off'
+    light.living_room_moroccan_lamp:
+      state: 'off'
+    light.stairs_lamp:
+      state: 'off'
+    light.terrace_hot_tub_wall_lamp:
+      state: 'off'
+    light.upstairs_hallway_spot_1:
+      state: 'off'
+    light.upstairs_hallway_spot_3:
+      state: 'off'
+    light.bedroom_1_galaxy_lamp:
+      state: 'off'
+    light.stairs_middle_lamp:
+      state: 'off'
+    light.living_room_bar_ceiling_1_2:
+      state: 'on'
+      brightness: 128
+    light.moroccan_lamp:
+      state: 'on'
+      brightness: 128
+    light.pool_zone:
+      state: 'on'
+      brightness: 128
+    light.smart_rgbtw_bulb:
+      state: 'on'
+      brightness: 128
+  icon: mdi:moon-waxing-crescent
+  metadata: {}
+- id: '1765064499369'
+  name: Nighttime
+  entities:
+    light.living_room_bar_ceiling_1:
+      min_color_temp_kelvin: 2500
+      max_color_temp_kelvin: 6500
+      supported_color_modes:
+      - color_temp
+      - hs
+      color_mode:
+      brightness:
+      color_temp_kelvin:
+      hs_color:
+      rgb_color:
+      xy_color:
+      friendly_name: Bar Ceiling 1
+      supported_features: 32
+      state: 'off'
+    number.bulb_rgbcw_3900e5_effect_speed:
+      min: 1
+      max: 100
+      step: 1
+      mode: slider
+      ip_address: 198.51.100.180
+      friendly_name: Upstairs spot 1 Effect speed
+      state: '87'
+    number.bulb_rgbcw_38f85f_effect_speed:
+      min: 1
+      max: 100
+      step: 1
+      mode: slider
+      ip_address: 198.51.100.215
+      friendly_name: Upstairs spot 2 Effect speed
+      state: '87'
+    number.bulb_rgbcw_38acb3_effect_speed:
+      min: 1
+      max: 100
+      step: 1
+      mode: slider
+      ip_address: 198.51.100.173
+      friendly_name: Bottom of stairs Effect speed
+      state: '80'
+    light.living_room_niche_under_stairs:
+      min_color_temp_kelvin: 2700
+      max_color_temp_kelvin: 6500
+      effect_list:
+      - blue_fade
+      - blue_strobe
+      - colorjump
+      - colorloop
+      - colorstrobe
+      - cyan_fade
+      - cyan_strobe
+      - gb_cross_fade
+      - green_fade
+      - green_strobe
+      - purple_fade
+      - purple_strobe
+      - rb_cross_fade
+      - red_fade
+      - red_strobe
+      - rg_cross_fade
+      - white_fade
+      - white_strobe
+      - yellow_fade
+      - yellow_strobe
+      - random
+      supported_color_modes:
+      - color_temp
+      - rgb
+      effect:
+      color_mode: color_temp
+      brightness: 255
+      color_temp_kelvin: 2700
+      hs_color:
+      - 28.395
+      - 65.723
+      rgb_color:
+      - 255
+      - 167
+      - 87
+      xy_color:
+      - 0.525
+      - 0.388
+      ip_address: 198.51.100.173
+      friendly_name: Niche under stairs
+      supported_features: 36
+      state: 'on'
+    number.bulb_rgbcw_ec82cc_effect_speed:
+      restored: true
+      min: 1
+      max: 100
+      step: 1
+      mode: slider
+      friendly_name: Effect speed
+      supported_features: 0
+      state: unavailable
+    light.living_room_pool_table_lamp:
+      min_color_temp_kelvin: 2000
+      max_color_temp_kelvin: 6535
+      effect_list:
+      - 'off'
+      - candle
+      - fire
+      - prism
+      - sparkle
+      - opal
+      - glisten
+      - underwater
+      - cosmos
+      - sunbeam
+      - enchant
+      - sunrise
+      - sunset
+      supported_color_modes:
+      - color_temp
+      - xy
+      effect:
+      color_mode:
+      brightness:
+      color_temp_kelvin:
+      hs_color:
+      rgb_color:
+      xy_color:
+      mode: normal
+      dynamics: none
+      friendly_name: Pool table lamp
+      supported_features: 44
+      state: 'off'
+    light.living_room_round_ceiling_lamps:
+      supported_color_modes:
+      - brightness
+      color_mode:
+      brightness:
+      device_id: '2'
+      zone_id: '1'
+      friendly_name: Round ceiling lamps
+      supported_features: 32
+      state: 'off'
+    light.living_room_black_mirror:
+      supported_color_modes:
+      - brightness
+      color_mode:
+      brightness:
+      device_id: '5'
+      zone_id: '2'
+      friendly_name: Black mirror
+      supported_features: 32
+      state: 'off'
+    light.terrace_corner_led_floor_lamp:
+      supported_color_modes:
+      - hs
+      - white
+      color_mode: hs
+      brightness: 3
+      hs_color:
+      - 9
+      - 67.1
+      rgb_color:
+      - 255
+      - 110
+      - 84
+      xy_color:
+      - 0.589
+      - 0.329
+      friendly_name: Corner LED floor lamp
+      supported_features: 0
+      state: 'on'
+    light.living_room_white_couch_floor_light_1:
+      min_color_temp_kelvin: 2000
+      max_color_temp_kelvin: 6535
+      effect_list:
+      - 'off'
+      - candle
+      - fire
+      - prism
+      - sparkle
+      - opal
+      - glisten
+      - underwater
+      - cosmos
+      - sunbeam
+      - enchant
+      - sunrise
+      - sunset
+      supported_color_modes:
+      - color_temp
+      - xy
+      effect:
+      color_mode:
+      brightness:
+      color_temp_kelvin:
+      hs_color:
+      rgb_color:
+      xy_color:
+      mode: normal
+      dynamics: none
+      friendly_name: White couch floor light 1
+      supported_features: 44
+      state: 'off'
+    light.living_room_white_couch_floor_light_2:
+      min_color_temp_kelvin: 2000
+      max_color_temp_kelvin: 6535
+      effect_list:
+      - 'off'
+      - candle
+      - fire
+      - prism
+      - sparkle
+      - opal
+      - glisten
+      - underwater
+      - cosmos
+      - sunbeam
+      - enchant
+      - sunrise
+      - sunset
+      supported_color_modes:
+      - color_temp
+      - xy
+      effect:
+      color_mode:
+      brightness:
+      color_temp_kelvin:
+      hs_color:
+      rgb_color:
+      xy_color:
+      mode: normal
+      dynamics: none
+      friendly_name: White couch floor light 2
+      supported_features: 44
+      state: 'off'
+    light.terrace_red_couch_floor_light_1:
+      min_color_temp_kelvin: 2000
+      max_color_temp_kelvin: 6535
+      effect_list:
+      - 'off'
+      - candle
+      - fire
+      - prism
+      - sparkle
+      - opal
+      - glisten
+      - underwater
+      - cosmos
+      - sunbeam
+      - enchant
+      - sunrise
+      - sunset
+      supported_color_modes:
+      - color_temp
+      - xy
+      effect:
+      color_mode:
+      brightness:
+      color_temp_kelvin:
+      hs_color:
+      rgb_color:
+      xy_color:
+      mode: normal
+      dynamics: none
+      friendly_name: Red couch floor light 1
+      supported_features: 44
+      state: 'off'
+    light.terrace_red_couch_floor_light_2:
+      min_color_temp_kelvin: 2000
+      max_color_temp_kelvin: 6535
+      effect_list:
+      - 'off'
+      - candle
+      - fire
+      - prism
+      - sparkle
+      - opal
+      - glisten
+      - underwater
+      - cosmos
+      - sunbeam
+      - enchant
+      - sunrise
+      - sunset
+      supported_color_modes:
+      - color_temp
+      - xy
+      effect:
+      color_mode:
+      brightness:
+      color_temp_kelvin:
+      hs_color:
+      rgb_color:
+      xy_color:
+      mode: normal
+      dynamics: none
+      friendly_name: Red couch floor light 2
+      supported_features: 44
+      state: 'off'
+    light.office_monitor_lightstrip:
+      min_color_temp_kelvin: 2000
+      max_color_temp_kelvin: 6535
+      effect_list:
+      - 'off'
+      - candle
+      - fire
+      - prism
+      - sparkle
+      - opal
+      - glisten
+      - underwater
+      - cosmos
+      - sunbeam
+      - enchant
+      - sunrise
+      - sunset
+      supported_color_modes:
+      - color_temp
+      - xy
+      effect:
+      color_mode:
+      brightness:
+      color_temp_kelvin:
+      hs_color:
+      rgb_color:
+      xy_color:
+      mode: normal
+      dynamics: none
+      friendly_name: Monitor lightstrip
+      supported_features: 44
+      state: 'off'
+    light.bedroom_1_night_table_lamp_left:
+      min_color_temp_kelvin: 2000
+      max_color_temp_kelvin: 6535
+      effect_list:
+      - 'off'
+      - candle
+      - fire
+      - prism
+      - sparkle
+      - opal
+      - glisten
+      - underwater
+      - cosmos
+      - sunbeam
+      - enchant
+      - sunrise
+      - sunset
+      supported_color_modes:
+      - color_temp
+      - xy
+      effect:
+      color_mode:
+      brightness:
+      color_temp_kelvin:
+      hs_color:
+      rgb_color:
+      xy_color:
+      mode: normal
+      dynamics: none
+      friendly_name: Night table lamp left
+      supported_features: 44
+      state: 'off'
+    light.bedroom_1_night_table_lamp_right:
+      min_color_temp_kelvin: 2000
+      max_color_temp_kelvin: 6535
+      effect_list:
+      - 'off'
+      - candle
+      - fire
+      - prism
+      - sparkle
+      - opal
+      - glisten
+      - underwater
+      - cosmos
+      - sunbeam
+      - enchant
+      - sunrise
+      - sunset
+      supported_color_modes:
+      - color_temp
+      - xy
+      effect:
+      color_mode:
+      brightness:
+      color_temp_kelvin:
+      hs_color:
+      rgb_color:
+      xy_color:
+      mode: normal
+      dynamics: none
+      friendly_name: Night table lamp right
+      supported_features: 44
+      state: 'off'
+    light.terrace_cold_plunge_wall_lamp:
+      supported_color_modes:
+      - brightness
+      color_mode:
+      brightness:
+      friendly_name: Cold plunge wall lamp
+      supported_features: 0
+      state: 'off'
+    light.living_room_bathroom_entrance_floor_lamp:
+      min_color_temp_kelvin: 2000
+      max_color_temp_kelvin: 6535
+      effect_list:
+      - 'off'
+      - candle
+      - fire
+      - prism
+      - sparkle
+      - opal
+      - glisten
+      - underwater
+      - cosmos
+      - sunbeam
+      - enchant
+      - sunrise
+      - sunset
+      supported_color_modes:
+      - color_temp
+      - xy
+      effect:
+      color_mode:
+      brightness:
+      color_temp_kelvin:
+      hs_color:
+      rgb_color:
+      xy_color:
+      mode: normal
+      dynamics: none
+      friendly_name: Bathroom entrance floor lamp
+      supported_features: 44
+      state: 'off'
+    light.living_room_moroccan_lamp:
+      supported_color_modes:
+      - brightness
+      color_mode:
+      brightness:
+      friendly_name: Moroccan lamp
+      supported_features: 32
+      state: 'off'
+    light.living_room_mirror_picture_light_1:
+      min_color_temp_kelvin: 1801
+      max_color_temp_kelvin: 6535
+      supported_color_modes:
+      - color_temp
+      - hs
+      color_mode:
+      brightness:
+      color_temp_kelvin:
+      hs_color:
+      rgb_color:
+      xy_color:
+      friendly_name: Mirror picture light 1
+      supported_features: 32
+      state: 'off'
+    light.living_room_mirror_picture_light_2:
+      min_color_temp_kelvin: 1801
+      max_color_temp_kelvin: 6535
+      supported_color_modes:
+      - color_temp
+      - hs
+      color_mode:
+      brightness:
+      color_temp_kelvin:
+      hs_color:
+      rgb_color:
+      xy_color:
+      friendly_name: Mirror picture light 2
+      supported_features: 32
+      state: 'off'
+    light.living_room_bar_ceiling_2:
+      min_color_temp_kelvin: 1801
+      max_color_temp_kelvin: 6535
+      supported_color_modes:
+      - color_temp
+      - hs
+      color_mode:
+      brightness:
+      color_temp_kelvin:
+      hs_color:
+      rgb_color:
+      xy_color:
+      friendly_name: Bar Ceiling 2
+      supported_features: 32
+      state: 'off'
+    light.living_room_bar_led:
+      min_color_temp_kelvin: 2127
+      max_color_temp_kelvin: 6535
+      supported_color_modes:
+      - color_temp
+      - hs
+      - xy
+      color_mode: hs
+      brightness: 38
+      color_temp_kelvin:
+      hs_color:
+      - 42.52
+      - 31.89
+      rgb_color:
+      - 255
+      - 231
+      - 174
+      xy_color:
+      - 0.395
+      - 0.386
+      friendly_name: Bar LED
+      supported_features: 32
+      state: 'on'
+    light.living_room_ceiling_spot_1:
+      min_color_temp_kelvin: 2000
+      max_color_temp_kelvin: 6535
+      effect_list:
+      - 'off'
+      - candle
+      - fire
+      - prism
+      - sparkle
+      - opal
+      - glisten
+      - underwater
+      - cosmos
+      - sunbeam
+      - enchant
+      - sunrise
+      - sunset
+      supported_color_modes:
+      - color_temp
+      - xy
+      effect: 'off'
+      color_mode: color_temp
+      brightness: 8
+      color_temp_kelvin: 2732
+      hs_color:
+      - 28.327
+      - 64.71
+      rgb_color:
+      - 255
+      - 168
+      - 90
+      xy_color:
+      - 0.522
+      - 0.387
+      mode: normal
+      dynamics: none
+      friendly_name: Ceiling spot 1
+      supported_features: 44
+      state: 'on'
+    light.living_room_ceiling_spot_2:
+      min_color_temp_kelvin: 1801
+      max_color_temp_kelvin: 6535
+      supported_color_modes:
+      - color_temp
+      - hs
+      color_mode: color_temp
+      brightness: 8
+      color_temp_kelvin: 2702
+      hs_color:
+      - 28.391
+      - 65.659
+      rgb_color:
+      - 255
+      - 167
+      - 88
+      xy_color:
+      - 0.524
+      - 0.388
+      friendly_name: Ceiling spot 2
+      supported_features: 32
+      state: 'on'
+    light.living_room_ceiling_spot_3:
+      min_color_temp_kelvin: 1801
+      max_color_temp_kelvin: 6535
+      supported_color_modes:
+      - color_temp
+      - hs
+      color_mode: color_temp
+      brightness: 8
+      color_temp_kelvin: 2702
+      hs_color:
+      - 28.391
+      - 65.659
+      rgb_color:
+      - 255
+      - 167
+      - 88
+      xy_color:
+      - 0.524
+      - 0.388
+      friendly_name: Ceiling spot 3
+      supported_features: 32
+      state: 'on'
+    light.living_room_ceiling_spot_4:
+      min_color_temp_kelvin: 1801
+      max_color_temp_kelvin: 6535
+      supported_color_modes:
+      - color_temp
+      - hs
+      color_mode: color_temp
+      brightness: 8
+      color_temp_kelvin: 2702
+      hs_color:
+      - 28.391
+      - 65.659
+      rgb_color:
+      - 255
+      - 167
+      - 88
+      xy_color:
+      - 0.524
+      - 0.388
+      friendly_name: Ceiling spot 4
+      supported_features: 32
+      state: 'on'
+    light.living_room_ceiling_spot_5:
+      min_color_temp_kelvin: 2700
+      max_color_temp_kelvin: 6500
+      effect_list:
+      - blue_fade
+      - blue_strobe
+      - colorjump
+      - colorloop
+      - colorstrobe
+      - cyan_fade
+      - cyan_strobe
+      - cycle_rgb
+      - cycle_seven_colors
+      - gb_cross_fade
+      - green_fade
+      - green_strobe
+      - purple_fade
+      - purple_strobe
+      - rb_cross_fade
+      - red_fade
+      - red_strobe
+      - rg_cross_fade
+      - rgb_cross_fade
+      - white_fade
+      - white_strobe
+      - yellow_fade
+      - yellow_strobe
+      - random
+      supported_color_modes:
+      - color_temp
+      - rgb
+      effect:
+      color_mode: color_temp
+      brightness: 8
+      color_temp_kelvin: 2700
+      hs_color:
+      - 28.395
+      - 65.723
+      rgb_color:
+      - 255
+      - 167
+      - 87
+      xy_color:
+      - 0.525
+      - 0.388
+      ip_address: 198.51.100.216
+      friendly_name: Ceiling spot 5
+      supported_features: 36
+      state: 'on'
+    light.living_room_ceiling_spot_6:
+      min_color_temp_kelvin: 1801
+      max_color_temp_kelvin: 6535
+      supported_color_modes:
+      - color_temp
+      - hs
+      color_mode: color_temp
+      brightness: 8
+      color_temp_kelvin: 2702
+      hs_color:
+      - 28.391
+      - 65.659
+      rgb_color:
+      - 255
+      - 167
+      - 88
+      xy_color:
+      - 0.524
+      - 0.388
+      friendly_name: Ceiling spot 6
+      supported_features: 32
+      state: 'on'
+    light.stairs_lamp:
+      min_color_temp_kelvin: 2700
+      max_color_temp_kelvin: 6500
+      effect_list:
+      - blue_fade
+      - blue_strobe
+      - colorjump
+      - colorloop
+      - colorstrobe
+      - cyan_fade
+      - cyan_strobe
+      - cycle_rgb
+      - cycle_seven_colors
+      - gb_cross_fade
+      - green_fade
+      - green_strobe
+      - purple_fade
+      - purple_strobe
+      - rb_cross_fade
+      - red_fade
+      - red_strobe
+      - rg_cross_fade
+      - rgb_cross_fade
+      - white_fade
+      - white_strobe
+      - yellow_fade
+      - yellow_strobe
+      - random
+      supported_color_modes:
+      - color_temp
+      - rgb
+      effect:
+      color_mode: color_temp
+      brightness: 3
+      color_temp_kelvin: 2700
+      hs_color:
+      - 28.395
+      - 65.723
+      rgb_color:
+      - 255
+      - 167
+      - 87
+      xy_color:
+      - 0.525
+      - 0.388
+      ip_address: 198.51.100.166
+      friendly_name: Stairs lamp
+      supported_features: 36
+      state: 'on'
+    light.terrace_hot_tub_wall_lamp:
+      supported_color_modes:
+      - brightness
+      color_mode: brightness
+      brightness: 3
+      friendly_name: Hot tub wall lamp
+      supported_features: 0
+      state: 'on'
+    light.upstairs_hallway_spot_1:
+      min_color_temp_kelvin: 2700
+      max_color_temp_kelvin: 6500
+      effect_list:
+      - blue_fade
+      - blue_strobe
+      - colorjump
+      - colorloop
+      - colorstrobe
+      - cyan_fade
+      - cyan_strobe
+      - cycle_rgb
+      - cycle_seven_colors
+      - gb_cross_fade
+      - green_fade
+      - green_strobe
+      - purple_fade
+      - purple_strobe
+      - rb_cross_fade
+      - red_fade
+      - red_strobe
+      - rg_cross_fade
+      - rgb_cross_fade
+      - white_fade
+      - white_strobe
+      - yellow_fade
+      - yellow_strobe
+      - random
+      supported_color_modes:
+      - color_temp
+      - rgb
+      effect:
+      color_mode: color_temp
+      brightness: 10
+      color_temp_kelvin: 2700
+      hs_color:
+      - 28.395
+      - 65.723
+      rgb_color:
+      - 255
+      - 167
+      - 87
+      xy_color:
+      - 0.525
+      - 0.388
+      ip_address: 198.51.100.180
+      friendly_name: Upstairs spot 1
+      supported_features: 36
+      state: 'on'
+    light.upstairs_hallway_spot_3:
+      min_color_temp_kelvin: 1801
+      max_color_temp_kelvin: 6535
+      supported_color_modes:
+      - color_temp
+      - hs
+      color_mode: color_temp
+      brightness: 10
+      color_temp_kelvin: 3389
+      hs_color:
+      - 27.291
+      - 47.241
+      rgb_color:
+      - 255
+      - 189
+      - 135
+      xy_color:
+      - 0.462
+      - 0.375
+      friendly_name: Upstairs spot 3
+      supported_features: 32
+      state: 'on'
+    light.bedroom_1_galaxy_lamp:
+      supported_color_modes:
+      - onoff
+      color_mode:
+      friendly_name: Galaxy lamp
+      supported_features: 0
+      state: 'off'
+    light.stairs_middle_lamp:
+      min_color_temp_kelvin: 1801
+      max_color_temp_kelvin: 6535
+      supported_color_modes:
+      - color_temp
+      - hs
+      color_mode: color_temp
+      brightness: 10
+      color_temp_kelvin: 2702
+      hs_color:
+      - 28.391
+      - 65.659
+      rgb_color:
+      - 255
+      - 167
+      - 88
+      xy_color:
+      - 0.524
+      - 0.388
+      friendly_name: Middle of stairs
+      supported_features: 32
+      state: 'on'
+    light.living_room_bar_ceiling_1_2:
+      state: 'on'
+      brightness: 8
+    light.moroccan_lamp:
+      state: 'on'
+      brightness: 8
+    light.pool_zone:
+      state: 'on'
+      brightness: 8
+    light.smart_rgbtw_bulb:
+      state: 'on'
+      brightness: 8
+  icon: mdi:moon-new
+  metadata: {}
+- id: '1765165039343'
+  name: Bedtime
+  entities:
+    light.living_room_bar_ceiling_1:
+      min_color_temp_kelvin: 2500
+      max_color_temp_kelvin: 6500
+      supported_color_modes:
+      - color_temp
+      - hs
+      color_mode: color_temp
+      brightness: 3
+      color_temp_kelvin: 2500
+      hs_color:
+      - 28.874
+      - 72.522
+      rgb_color:
+      - 255
+      - 159
+      - 70
+      xy_color:
+      - 0.546
+      - 0.389
+      friendly_name: Bar Ceiling 1
+      supported_features: 32
+      state: 'on'
+    number.bulb_rgbcw_3900e5_effect_speed:
+      min: 1
+      max: 100
+      step: 1
+      mode: slider
+      ip_address: 198.51.100.180
+      friendly_name: Upstairs spot 1 Effect speed
+      state: '87'
+    number.bulb_rgbcw_38f85f_effect_speed:
+      min: 1
+      max: 100
+      step: 1
+      mode: slider
+      ip_address: 198.51.100.214
+      friendly_name: Upstairs spot 2 Effect speed
+      state: '87'
+    number.bulb_rgbcw_38acb3_effect_speed:
+      restored: true
+      min: 1
+      max: 100
+      step: 1
+      mode: slider
+      friendly_name: Effect speed
+      supported_features: 0
+      state: unavailable
+    light.living_room_niche_under_stairs:
+      restored: true
+      min_color_temp_kelvin: 2700
+      max_color_temp_kelvin: 6500
+      effect_list:
+      - blue_fade
+      - blue_strobe
+      - colorjump
+      - colorloop
+      - colorstrobe
+      - cyan_fade
+      - cyan_strobe
+      - gb_cross_fade
+      - green_fade
+      - green_strobe
+      - purple_fade
+      - purple_strobe
+      - rb_cross_fade
+      - red_fade
+      - red_strobe
+      - rg_cross_fade
+      - white_fade
+      - white_strobe
+      - yellow_fade
+      - yellow_strobe
+      - random
+      supported_color_modes:
+      - color_temp
+      - rgb
+      friendly_name: Niche under stairs
+      supported_features: 36
+      state: unavailable
+    number.bulb_rgbcw_ec82cc_effect_speed:
+      restored: true
+      min: 1
+      max: 100
+      step: 1
+      mode: slider
+      friendly_name: Effect speed
+      supported_features: 0
+      state: unavailable
+    light.living_room_pool_table_lamp:
+      min_color_temp_kelvin: 2000
+      max_color_temp_kelvin: 6535
+      effect_list:
+      - 'off'
+      - candle
+      - fire
+      - prism
+      - sparkle
+      - opal
+      - glisten
+      - underwater
+      - cosmos
+      - sunbeam
+      - enchant
+      - sunrise
+      - sunset
+      supported_color_modes:
+      - color_temp
+      - xy
+      effect:
+      color_mode:
+      brightness:
+      color_temp_kelvin:
+      hs_color:
+      rgb_color:
+      xy_color:
+      mode: normal
+      dynamics: none
+      friendly_name: Pool table lamp
+      supported_features: 44
+      state: 'off'
+    light.living_room_round_ceiling_lamps:
+      supported_color_modes:
+      - brightness
+      color_mode:
+      brightness:
+      device_id: '2'
+      zone_id: '1'
+      friendly_name: Round ceiling lamps
+      supported_features: 32
+      state: 'off'
+    light.living_room_black_mirror:
+      supported_color_modes:
+      - brightness
+      color_mode:
+      brightness:
+      device_id: '5'
+      zone_id: '2'
+      friendly_name: Black mirror
+      supported_features: 32
+      state: 'off'
+    light.terrace_corner_led_floor_lamp:
+      supported_color_modes:
+      - hs
+      - white
+      color_mode: hs
+      brightness: 3
+      hs_color:
+      - 9
+      - 67.1
+      rgb_color:
+      - 255
+      - 110
+      - 84
+      xy_color:
+      - 0.589
+      - 0.329
+      friendly_name: Corner LED floor lamp
+      supported_features: 0
+      state: 'on'
+    light.living_room_white_couch_floor_light_1:
+      min_color_temp_kelvin: 2000
+      max_color_temp_kelvin: 6535
+      effect_list:
+      - 'off'
+      - candle
+      - fire
+      - prism
+      - sparkle
+      - opal
+      - glisten
+      - underwater
+      - cosmos
+      - sunbeam
+      - enchant
+      - sunrise
+      - sunset
+      supported_color_modes:
+      - color_temp
+      - xy
+      effect: 'off'
+      color_mode: color_temp
+      brightness: 5
+      color_temp_kelvin: 2000
+      hs_color:
+      - 30.601
+      - 94.547
+      rgb_color:
+      - 255
+      - 137
+      - 14
+      xy_color:
+      - 0.598
+      - 0.383
+      mode: normal
+      dynamics: none
+      friendly_name: White couch floor light 1
+      supported_features: 44
+      state: 'on'
+    light.living_room_white_couch_floor_light_2:
+      min_color_temp_kelvin: 2000
+      max_color_temp_kelvin: 6535
+      effect_list:
+      - 'off'
+      - candle
+      - fire
+      - prism
+      - sparkle
+      - opal
+      - glisten
+      - underwater
+      - cosmos
+      - sunbeam
+      - enchant
+      - sunrise
+      - sunset
+      supported_color_modes:
+      - color_temp
+      - xy
+      effect: 'off'
+      color_mode: xy
+      brightness: 5
+      color_temp_kelvin:
+      hs_color:
+      - 276.923
+      - 40.784
+      rgb_color:
+      - 215
+      - 151
+      - 255
+      xy_color:
+      - 0.313
+      - 0.21
+      mode: normal
+      dynamics: none
+      friendly_name: White couch floor light 2
+      supported_features: 44
+      state: 'on'
+    light.terrace_red_couch_floor_light_1:
+      min_color_temp_kelvin: 2000
+      max_color_temp_kelvin: 6535
+      effect_list:
+      - 'off'
+      - candle
+      - fire
+      - prism
+      - sparkle
+      - opal
+      - glisten
+      - underwater
+      - cosmos
+      - sunbeam
+      - enchant
+      - sunrise
+      - sunset
+      supported_color_modes:
+      - color_temp
+      - xy
+      effect: 'off'
+      color_mode: color_temp
+      brightness: 5
+      color_temp_kelvin: 2000
+      hs_color:
+      - 30.601
+      - 94.547
+      rgb_color:
+      - 255
+      - 137
+      - 14
+      xy_color:
+      - 0.598
+      - 0.383
+      mode: normal
+      dynamics: none
+      friendly_name: Red couch floor light 1
+      supported_features: 44
+      state: 'on'
+    light.terrace_red_couch_floor_light_2:
+      min_color_temp_kelvin: 2000
+      max_color_temp_kelvin: 6535
+      effect_list:
+      - 'off'
+      - candle
+      - fire
+      - prism
+      - sparkle
+      - opal
+      - glisten
+      - underwater
+      - cosmos
+      - sunbeam
+      - enchant
+      - sunrise
+      - sunset
+      supported_color_modes:
+      - color_temp
+      - xy
+      effect: 'off'
+      color_mode: xy
+      brightness: 5
+      color_temp_kelvin:
+      hs_color:
+      - 276.923
+      - 40.784
+      rgb_color:
+      - 215
+      - 151
+      - 255
+      xy_color:
+      - 0.313
+      - 0.21
+      mode: normal
+      dynamics: none
+      friendly_name: Red couch floor light 2
+      supported_features: 44
+      state: 'on'
+    light.office_monitor_lightstrip:
+      min_color_temp_kelvin: 2000
+      max_color_temp_kelvin: 6535
+      effect_list:
+      - 'off'
+      - candle
+      - fire
+      - prism
+      - sparkle
+      - opal
+      - glisten
+      - underwater
+      - cosmos
+      - sunbeam
+      - enchant
+      - sunrise
+      - sunset
+      supported_color_modes:
+      - color_temp
+      - xy
+      effect:
+      color_mode:
+      brightness:
+      color_temp_kelvin:
+      hs_color:
+      rgb_color:
+      xy_color:
+      mode: normal
+      dynamics: none
+      friendly_name: Monitor lightstrip
+      supported_features: 44
+      state: 'off'
+    light.bedroom_1_night_table_lamp_left:
+      min_color_temp_kelvin: 2000
+      max_color_temp_kelvin: 6535
+      effect_list:
+      - 'off'
+      - candle
+      - fire
+      - prism
+      - sparkle
+      - opal
+      - glisten
+      - underwater
+      - cosmos
+      - sunbeam
+      - enchant
+      - sunrise
+      - sunset
+      supported_color_modes:
+      - color_temp
+      - xy
+      effect: 'off'
+      color_mode: xy
+      brightness: 33
+      color_temp_kelvin:
+      hs_color:
+      - 9.231
+      - 66.275
+      rgb_color:
+      - 255
+      - 112
+      - 86
+      xy_color:
+      - 0.589
+      - 0.329
+      mode: normal
+      dynamics: none
+      friendly_name: Night table lamp left
+      supported_features: 44
+      state: 'on'
+    light.bedroom_1_night_table_lamp_right:
+      min_color_temp_kelvin: 2000
+      max_color_temp_kelvin: 6535
+      effect_list:
+      - 'off'
+      - candle
+      - fire
+      - prism
+      - sparkle
+      - opal
+      - glisten
+      - underwater
+      - cosmos
+      - sunbeam
+      - enchant
+      - sunrise
+      - sunset
+      supported_color_modes:
+      - color_temp
+      - xy
+      effect: 'off'
+      color_mode: xy
+      brightness: 33
+      color_temp_kelvin:
+      hs_color:
+      - 9.231
+      - 66.275
+      rgb_color:
+      - 255
+      - 112
+      - 86
+      xy_color:
+      - 0.589
+      - 0.329
+      mode: normal
+      dynamics: none
+      friendly_name: Night table lamp right
+      supported_features: 44
+      state: 'on'
+    light.terrace_cold_plunge_wall_lamp:
+      supported_color_modes:
+      - brightness
+      color_mode:
+      brightness:
+      friendly_name: Cold plunge wall lamp
+      supported_features: 0
+      state: 'off'
+    light.living_room_bathroom_entrance_floor_lamp:
+      min_color_temp_kelvin: 2000
+      max_color_temp_kelvin: 6535
+      effect_list:
+      - 'off'
+      - candle
+      - fire
+      - prism
+      - sparkle
+      - opal
+      - glisten
+      - underwater
+      - cosmos
+      - sunbeam
+      - enchant
+      - sunrise
+      - sunset
+      supported_color_modes:
+      - color_temp
+      - xy
+      effect: 'off'
+      color_mode: xy
+      brightness: 8
+      color_temp_kelvin:
+      hs_color:
+      - 27.523
+      - 42.745
+      rgb_color:
+      - 255
+      - 196
+      - 146
+      xy_color:
+      - 0.4466
+      - 0.3735
+      mode: normal
+      dynamics: none
+      friendly_name: Bathroom entrance floor lamp
+      supported_features: 44
+      state: 'on'
+    light.living_room_mirror_picture_light_1:
+      min_color_temp_kelvin: 1801
+      max_color_temp_kelvin: 6535
+      supported_color_modes:
+      - color_temp
+      - hs
+      - xy
+      color_mode:
+      brightness:
+      color_temp_kelvin:
+      hs_color:
+      rgb_color:
+      xy_color:
+      friendly_name: Mirror picture light 1
+      supported_features: 32
+      state: 'off'
+    light.living_room_mirror_picture_light_2:
+      min_color_temp_kelvin: 1801
+      max_color_temp_kelvin: 6535
+      supported_color_modes:
+      - color_temp
+      - hs
+      - xy
+      color_mode:
+      brightness:
+      color_temp_kelvin:
+      hs_color:
+      rgb_color:
+      xy_color:
+      friendly_name: Mirror picture light 2
+      supported_features: 32
+      state: 'off'
+    light.living_room_ceiling_spot_4:
+      min_color_temp_kelvin: 1801
+      max_color_temp_kelvin: 6535
+      supported_color_modes:
+      - color_temp
+      - hs
+      - xy
+      color_mode: color_temp
+      brightness: 3
+      color_temp_kelvin: 2702
+      hs_color:
+      - 28.391
+      - 65.659
+      rgb_color:
+      - 255
+      - 167
+      - 88
+      xy_color:
+      - 0.524
+      - 0.388
+      friendly_name: Ceiling spot 4
+      supported_features: 32
+      state: 'on'
+    light.living_room_bar_ceiling_2:
+      min_color_temp_kelvin: 1801
+      max_color_temp_kelvin: 6535
+      supported_color_modes:
+      - color_temp
+      - hs
+      - xy
+      color_mode: color_temp
+      brightness: 3
+      color_temp_kelvin: 2702
+      hs_color:
+      - 28.391
+      - 65.659
+      rgb_color:
+      - 255
+      - 167
+      - 88
+      xy_color:
+      - 0.524
+      - 0.388
+      friendly_name: Bar Ceiling 2
+      supported_features: 32
+      state: 'on'
+    light.living_room_bar_led:
+      min_color_temp_kelvin: 2127
+      max_color_temp_kelvin: 6535
+      supported_color_modes:
+      - color_temp
+      - hs
+      - xy
+      color_mode: hs
+      brightness: 6
+      color_temp_kelvin:
+      hs_color:
+      - 284.882
+      - 50.394
+      rgb_color:
+      - 223
+      - 126
+      - 255
+      xy_color:
+      - 0.329
+      - 0.19
+      friendly_name: Bar LED
+      supported_features: 32
+      state: 'on'
+    light.living_room_ceiling_spot_1:
+      min_color_temp_kelvin: 2000
+      max_color_temp_kelvin: 6535
+      effect_list:
+      - 'off'
+      - candle
+      - fire
+      - prism
+      - sparkle
+      - opal
+      - glisten
+      - underwater
+      - cosmos
+      - sunbeam
+      - enchant
+      - sunrise
+      - sunset
+      supported_color_modes:
+      - color_temp
+      - xy
+      effect: 'off'
+      color_mode: color_temp
+      brightness: 20
+      color_temp_kelvin: 2000
+      hs_color:
+      - 30.601
+      - 94.547
+      rgb_color:
+      - 255
+      - 137
+      - 14
+      xy_color:
+      - 0.598
+      - 0.383
+      mode: normal
+      dynamics: none
+      friendly_name: Ceiling spot 1
+      supported_features: 44
+      state: 'on'
+    light.living_room_ceiling_spot_2:
+      min_color_temp_kelvin: 1801
+      max_color_temp_kelvin: 6535
+      supported_color_modes:
+      - color_temp
+      - hs
+      - xy
+      friendly_name: Ceiling spot 2
+      supported_features: 32
+      state: unavailable
+    light.living_room_ceiling_spot_3:
+      min_color_temp_kelvin: 1801
+      max_color_temp_kelvin: 6535
+      supported_color_modes:
+      - color_temp
+      - hs
+      - xy
+      color_mode: color_temp
+      brightness: 3
+      color_temp_kelvin: 2702
+      hs_color:
+      - 28.391
+      - 65.659
+      rgb_color:
+      - 255
+      - 167
+      - 88
+      xy_color:
+      - 0.524
+      - 0.388
+      friendly_name: Ceiling spot 3
+      supported_features: 32
+      state: 'on'
+    light.living_room_ceiling_spot_5:
+      min_color_temp_kelvin: 2700
+      max_color_temp_kelvin: 6500
+      effect_list:
+      - blue_fade
+      - blue_strobe
+      - colorjump
+      - colorloop
+      - colorstrobe
+      - cyan_fade
+      - cyan_strobe
+      - cycle_rgb
+      - cycle_seven_colors
+      - gb_cross_fade
+      - green_fade
+      - green_strobe
+      - purple_fade
+      - purple_strobe
+      - rb_cross_fade
+      - red_fade
+      - red_strobe
+      - rg_cross_fade
+      - rgb_cross_fade
+      - white_fade
+      - white_strobe
+      - yellow_fade
+      - yellow_strobe
+      - random
+      supported_color_modes:
+      - color_temp
+      - rgb
+      effect:
+      color_mode: color_temp
+      brightness: 3
+      color_temp_kelvin: 2700
+      hs_color:
+      - 28.395
+      - 65.723
+      rgb_color:
+      - 255
+      - 167
+      - 87
+      xy_color:
+      - 0.525
+      - 0.388
+      ip_address: 198.51.100.216
+      friendly_name: Ceiling spot 5
+      supported_features: 36
+      state: 'on'
+    light.living_room_ceiling_spot_6:
+      min_color_temp_kelvin: 1801
+      max_color_temp_kelvin: 6535
+      supported_color_modes:
+      - color_temp
+      - hs
+      - xy
+      color_mode: color_temp
+      brightness: 13
+      color_temp_kelvin: 2702
+      hs_color:
+      - 28.391
+      - 65.659
+      rgb_color:
+      - 255
+      - 167
+      - 88
+      xy_color:
+      - 0.524
+      - 0.388
+      friendly_name: Ceiling spot 6
+      supported_features: 32
+      state: 'on'
+    light.living_room_moroccan_lamp:
+      supported_color_modes:
+      - brightness
+      color_mode: brightness
+      brightness: 5
+      friendly_name: Moroccan lamp
+      supported_features: 32
+      state: 'on'
+    light.stairs_lamp:
+      min_color_temp_kelvin: 2700
+      max_color_temp_kelvin: 6500
+      effect_list:
+      - blue_fade
+      - blue_strobe
+      - colorjump
+      - colorloop
+      - colorstrobe
+      - cyan_fade
+      - cyan_strobe
+      - cycle_rgb
+      - cycle_seven_colors
+      - gb_cross_fade
+      - green_fade
+      - green_strobe
+      - purple_fade
+      - purple_strobe
+      - rb_cross_fade
+      - red_fade
+      - red_strobe
+      - rg_cross_fade
+      - rgb_cross_fade
+      - white_fade
+      - white_strobe
+      - yellow_fade
+      - yellow_strobe
+      - random
+      supported_color_modes:
+      - color_temp
+      - rgb
+      effect:
+      color_mode: color_temp
+      brightness: 5
+      color_temp_kelvin: 2700
+      hs_color:
+      - 28.395
+      - 65.723
+      rgb_color:
+      - 255
+      - 167
+      - 87
+      xy_color:
+      - 0.525
+      - 0.388
+      ip_address: 198.51.100.166
+      friendly_name: Stairs lamp
+      supported_features: 36
+      state: 'on'
+    light.terrace_hot_tub_wall_lamp:
+      supported_color_modes:
+      - brightness
+      color_mode: brightness
+      brightness: 5
+      friendly_name: Hot tub wall lamp
+      supported_features: 0
+      state: 'on'
+    light.upstairs_hallway_spot_1:
+      min_color_temp_kelvin: 2700
+      max_color_temp_kelvin: 6500
+      effect_list:
+      - blue_fade
+      - blue_strobe
+      - colorjump
+      - colorloop
+      - colorstrobe
+      - cyan_fade
+      - cyan_strobe
+      - cycle_rgb
+      - cycle_seven_colors
+      - gb_cross_fade
+      - green_fade
+      - green_strobe
+      - purple_fade
+      - purple_strobe
+      - rb_cross_fade
+      - red_fade
+      - red_strobe
+      - rg_cross_fade
+      - rgb_cross_fade
+      - white_fade
+      - white_strobe
+      - yellow_fade
+      - yellow_strobe
+      - random
+      supported_color_modes:
+      - color_temp
+      - rgb
+      effect:
+      color_mode: color_temp
+      brightness: 5
+      color_temp_kelvin: 2700
+      hs_color:
+      - 28.395
+      - 65.723
+      rgb_color:
+      - 255
+      - 167
+      - 87
+      xy_color:
+      - 0.525
+      - 0.388
+      ip_address: 198.51.100.180
+      friendly_name: Upstairs spot 1
+      supported_features: 36
+      state: 'on'
+    light.upstairs_hallway_spot_3:
+      min_color_temp_kelvin: 1801
+      max_color_temp_kelvin: 6535
+      supported_color_modes:
+      - color_temp
+      - hs
+      - xy
+      color_mode: color_temp
+      brightness: 5
+      color_temp_kelvin: 3389
+      hs_color:
+      - 27.291
+      - 47.241
+      rgb_color:
+      - 255
+      - 189
+      - 135
+      xy_color:
+      - 0.462
+      - 0.375
+      friendly_name: Upstairs spot 3
+      supported_features: 32
+      state: 'on'
+    light.stairs_middle_lamp:
+      min_color_temp_kelvin: 1801
+      max_color_temp_kelvin: 6535
+      supported_color_modes:
+      - color_temp
+      - hs
+      - xy
+      color_mode: color_temp
+      brightness: 5
+      color_temp_kelvin: 2702
+      hs_color:
+      - 28.391
+      - 65.659
+      rgb_color:
+      - 255
+      - 167
+      - 88
+      xy_color:
+      - 0.524
+      - 0.388
+      friendly_name: Middle of stairs
+      supported_features: 32
+      state: 'on'
+    light.living_room_bar_ceiling_1_2:
+      state: 'on'
+      brightness: 5
+    light.moroccan_lamp:
+      state: 'on'
+      brightness: 5
+    light.pool_zone:
+      state: 'on'
+      brightness: 5
+    light.smart_rgbtw_bulb:
+      state: 'on'
+      brightness: 5
+  icon: mdi:moon-new
+  metadata: {}
+- id: '1766710972248'
+  name: Movie time
+  entities:
+    light.living_room_bar_ceiling_1:
+      min_color_temp_kelvin: 2500
+      max_color_temp_kelvin: 6500
+      supported_color_modes:
+      - color_temp
+      - hs
+      color_mode:
+      brightness:
+      color_temp_kelvin:
+      hs_color:
+      rgb_color:
+      xy_color:
+      friendly_name: Bar Ceiling 1
+      supported_features: 32
+      state: 'off'
+    number.bulb_rgbcw_3900e5_effect_speed:
+      min: 1
+      max: 100
+      step: 1
+      mode: slider
+      ip_address: 198.51.100.180
+      friendly_name: Upstairs spot 1 Effect speed
+      state: '87'
+    number.bulb_rgbcw_38f85f_effect_speed:
+      min: 1
+      max: 100
+      step: 1
+      mode: slider
+      ip_address: 198.51.100.215
+      friendly_name: Upstairs spot 2 Effect speed
+      state: '87'
+    number.bulb_rgbcw_38acb3_effect_speed:
+      restored: true
+      min: 1
+      max: 100
+      step: 1
+      mode: slider
+      friendly_name: Effect speed
+      supported_features: 0
+      state: unavailable
+    light.living_room_niche_under_stairs:
+      restored: true
+      min_color_temp_kelvin: 2700
+      max_color_temp_kelvin: 6500
+      effect_list:
+      - blue_fade
+      - blue_strobe
+      - colorjump
+      - colorloop
+      - colorstrobe
+      - cyan_fade
+      - cyan_strobe
+      - gb_cross_fade
+      - green_fade
+      - green_strobe
+      - purple_fade
+      - purple_strobe
+      - rb_cross_fade
+      - red_fade
+      - red_strobe
+      - rg_cross_fade
+      - white_fade
+      - white_strobe
+      - yellow_fade
+      - yellow_strobe
+      - random
+      supported_color_modes:
+      - color_temp
+      - rgb
+      friendly_name: Niche under stairs
+      supported_features: 36
+      state: unavailable
+    number.bulb_rgbcw_ec82cc_effect_speed:
+      restored: true
+      min: 1
+      max: 100
+      step: 1
+      mode: slider
+      friendly_name: Effect speed
+      supported_features: 0
+      state: unavailable
+    light.living_room_pool_table_lamp:
+      min_color_temp_kelvin: 2000
+      max_color_temp_kelvin: 6535
+      effect_list:
+      - 'off'
+      - candle
+      - fire
+      - prism
+      - sparkle
+      - opal
+      - glisten
+      - underwater
+      - cosmos
+      - sunbeam
+      - enchant
+      - sunrise
+      - sunset
+      supported_color_modes:
+      - color_temp
+      - xy
+      effect:
+      color_mode:
+      brightness:
+      color_temp_kelvin:
+      hs_color:
+      rgb_color:
+      xy_color:
+      mode: normal
+      dynamics: none
+      friendly_name: Pool table lamp
+      supported_features: 44
+      state: 'off'
+    light.living_room_round_ceiling_lamps:
+      supported_color_modes:
+      - brightness
+      color_mode:
+      brightness:
+      device_id: '2'
+      zone_id: '1'
+      friendly_name: Round ceiling lamps
+      supported_features: 32
+      state: 'off'
+    light.living_room_black_mirror:
+      supported_color_modes:
+      - brightness
+      color_mode:
+      brightness:
+      device_id: '5'
+      zone_id: '2'
+      friendly_name: Black mirror
+      supported_features: 32
+      state: 'off'
+    light.terrace_corner_led_floor_lamp:
+      supported_color_modes:
+      - hs
+      - white
+      color_mode: hs
+      brightness: 3
+      hs_color:
+      - 9
+      - 67.1
+      rgb_color:
+      - 255
+      - 110
+      - 84
+      xy_color:
+      - 0.589
+      - 0.329
+      friendly_name: Corner LED floor lamp
+      supported_features: 0
+      state: 'on'
+    light.living_room_white_couch_floor_light_1:
+      min_color_temp_kelvin: 2000
+      max_color_temp_kelvin: 6535
+      effect_list:
+      - 'off'
+      - candle
+      - fire
+      - prism
+      - sparkle
+      - opal
+      - glisten
+      - underwater
+      - cosmos
+      - sunbeam
+      - enchant
+      - sunrise
+      - sunset
+      supported_color_modes:
+      - color_temp
+      - xy
+      effect: 'off'
+      color_mode: color_temp
+      brightness: 33
+      color_temp_kelvin: 2000
+      hs_color:
+      - 30.601
+      - 94.547
+      rgb_color:
+      - 255
+      - 137
+      - 14
+      xy_color:
+      - 0.598
+      - 0.383
+      mode: normal
+      dynamics: none
+      friendly_name: White couch floor light 1
+      supported_features: 44
+      state: 'on'
+    light.living_room_white_couch_floor_light_2:
+      min_color_temp_kelvin: 2000
+      max_color_temp_kelvin: 6535
+      effect_list:
+      - 'off'
+      - candle
+      - fire
+      - prism
+      - sparkle
+      - opal
+      - glisten
+      - underwater
+      - cosmos
+      - sunbeam
+      - enchant
+      - sunrise
+      - sunset
+      supported_color_modes:
+      - color_temp
+      - xy
+      effect: 'off'
+      color_mode: xy
+      brightness: 36
+      color_temp_kelvin:
+      hs_color:
+      - 276.923
+      - 40.784
+      rgb_color:
+      - 215
+      - 151
+      - 255
+      xy_color:
+      - 0.313
+      - 0.21
+      mode: normal
+      dynamics: none
+      friendly_name: White couch floor light 2
+      supported_features: 44
+      state: 'on'
+    light.terrace_red_couch_floor_light_1:
+      min_color_temp_kelvin: 2000
+      max_color_temp_kelvin: 6535
+      effect_list:
+      - 'off'
+      - candle
+      - fire
+      - prism
+      - sparkle
+      - opal
+      - glisten
+      - underwater
+      - cosmos
+      - sunbeam
+      - enchant
+      - sunrise
+      - sunset
+      supported_color_modes:
+      - color_temp
+      - xy
+      effect: 'off'
+      color_mode: color_temp
+      brightness: 28
+      color_temp_kelvin: 2000
+      hs_color:
+      - 30.601
+      - 94.547
+      rgb_color:
+      - 255
+      - 137
+      - 14
+      xy_color:
+      - 0.598
+      - 0.383
+      mode: normal
+      dynamics: none
+      friendly_name: Red couch floor light 1
+      supported_features: 44
+      state: 'on'
+    light.terrace_red_couch_floor_light_2:
+      min_color_temp_kelvin: 2000
+      max_color_temp_kelvin: 6535
+      effect_list:
+      - 'off'
+      - candle
+      - fire
+      - prism
+      - sparkle
+      - opal
+      - glisten
+      - underwater
+      - cosmos
+      - sunbeam
+      - enchant
+      - sunrise
+      - sunset
+      supported_color_modes:
+      - color_temp
+      - xy
+      effect: 'off'
+      color_mode: xy
+      brightness: 28
+      color_temp_kelvin:
+      hs_color:
+      - 276.923
+      - 40.784
+      rgb_color:
+      - 215
+      - 151
+      - 255
+      xy_color:
+      - 0.313
+      - 0.21
+      mode: normal
+      dynamics: none
+      friendly_name: Red couch floor light 2
+      supported_features: 44
+      state: 'on'
+    light.office_monitor_lightstrip:
+      min_color_temp_kelvin: 2000
+      max_color_temp_kelvin: 6535
+      effect_list:
+      - 'off'
+      - candle
+      - fire
+      - prism
+      - sparkle
+      - opal
+      - glisten
+      - underwater
+      - cosmos
+      - sunbeam
+      - enchant
+      - sunrise
+      - sunset
+      supported_color_modes:
+      - color_temp
+      - xy
+      effect:
+      color_mode:
+      brightness:
+      color_temp_kelvin:
+      hs_color:
+      rgb_color:
+      xy_color:
+      mode: normal
+      dynamics: none
+      friendly_name: Monitor lightstrip
+      supported_features: 44
+      state: 'off'
+    light.terrace_cold_plunge_wall_lamp:
+      supported_color_modes:
+      - brightness
+      color_mode:
+      brightness:
+      friendly_name: Cold plunge wall lamp
+      supported_features: 0
+      state: 'off'
+    light.living_room_bathroom_entrance_floor_lamp:
+      min_color_temp_kelvin: 2000
+      max_color_temp_kelvin: 6535
+      effect_list:
+      - 'off'
+      - candle
+      - fire
+      - prism
+      - sparkle
+      - opal
+      - glisten
+      - underwater
+      - cosmos
+      - sunbeam
+      - enchant
+      - sunrise
+      - sunset
+      supported_color_modes:
+      - color_temp
+      - xy
+      effect: 'off'
+      color_mode: color_temp
+      brightness: 13
+      color_temp_kelvin: 2000
+      hs_color:
+      - 30.601
+      - 94.547
+      rgb_color:
+      - 255
+      - 137
+      - 14
+      xy_color:
+      - 0.598
+      - 0.383
+      mode: normal
+      dynamics: none
+      friendly_name: Bathroom entrance floor lamp
+      supported_features: 44
+      state: 'on'
+    light.living_room_moroccan_lamp:
+      restored: true
+      supported_color_modes:
+      - brightness
+      friendly_name: Moroccan lamp
+      supported_features: 32
+      state: unavailable
+    light.living_room_mirror_picture_light_1:
+      min_color_temp_kelvin: 1801
+      max_color_temp_kelvin: 6535
+      supported_color_modes:
+      - color_temp
+      - hs
+      color_mode:
+      brightness:
+      color_temp_kelvin:
+      hs_color:
+      rgb_color:
+      xy_color:
+      friendly_name: Mirror picture light 1
+      supported_features: 32
+      state: 'off'
+    light.living_room_mirror_picture_light_2:
+      min_color_temp_kelvin: 1801
+      max_color_temp_kelvin: 6535
+      supported_color_modes:
+      - color_temp
+      - hs
+      color_mode:
+      brightness:
+      color_temp_kelvin:
+      hs_color:
+      rgb_color:
+      xy_color:
+      friendly_name: Mirror picture light 2
+      supported_features: 32
+      state: 'off'
+    light.living_room_ceiling_spot_4:
+      min_color_temp_kelvin: 1801
+      max_color_temp_kelvin: 6535
+      supported_color_modes:
+      - color_temp
+      - hs
+      color_mode:
+      brightness:
+      color_temp_kelvin:
+      hs_color:
+      rgb_color:
+      xy_color:
+      friendly_name: Ceiling spot 4
+      supported_features: 32
+      state: 'off'
+    light.bedroom_1_night_table_lamp_left:
+      min_color_temp_kelvin: 2000
+      max_color_temp_kelvin: 6535
+      effect_list:
+      - 'off'
+      - candle
+      - fire
+      - prism
+      - sparkle
+      - opal
+      - glisten
+      - underwater
+      - cosmos
+      - sunbeam
+      - enchant
+      - sunrise
+      - sunset
+      supported_color_modes:
+      - color_temp
+      - xy
+      effect: 'off'
+      color_mode: color_temp
+      brightness: 16
+      color_temp_kelvin: 2000
+      hs_color:
+      - 30.601
+      - 94.547
+      rgb_color:
+      - 255
+      - 137
+      - 14
+      xy_color:
+      - 0.598
+      - 0.383
+      mode: normal
+      dynamics: none
+      friendly_name: Night table lamp left
+      supported_features: 44
+      state: 'on'
+    light.bedroom_1_night_table_lamp_right:
+      min_color_temp_kelvin: 2000
+      max_color_temp_kelvin: 6535
+      effect_list:
+      - 'off'
+      - candle
+      - fire
+      - prism
+      - sparkle
+      - opal
+      - glisten
+      - underwater
+      - cosmos
+      - sunbeam
+      - enchant
+      - sunrise
+      - sunset
+      supported_color_modes:
+      - color_temp
+      - xy
+      effect: 'off'
+      color_mode: color_temp
+      brightness: 16
+      color_temp_kelvin: 2000
+      hs_color:
+      - 30.601
+      - 94.547
+      rgb_color:
+      - 255
+      - 137
+      - 14
+      xy_color:
+      - 0.598
+      - 0.383
+      mode: normal
+      dynamics: none
+      friendly_name: Night table lamp right
+      supported_features: 44
+      state: 'on'
+    light.living_room_bar_ceiling_2:
+      min_color_temp_kelvin: 1801
+      max_color_temp_kelvin: 6535
+      supported_color_modes:
+      - color_temp
+      - hs
+      color_mode:
+      brightness:
+      color_temp_kelvin:
+      hs_color:
+      rgb_color:
+      xy_color:
+      friendly_name: Bar Ceiling 2
+      supported_features: 32
+      state: 'off'
+    light.living_room_bar_led:
+      min_color_temp_kelvin: 2127
+      max_color_temp_kelvin: 6535
+      supported_color_modes:
+      - color_temp
+      - hs
+      - xy
+      color_mode: hs
+      brightness: 26
+      color_temp_kelvin:
+      hs_color:
+      - 42.52
+      - 31.89
+      rgb_color:
+      - 255
+      - 231
+      - 174
+      xy_color:
+      - 0.395
+      - 0.386
+      friendly_name: Bar LED
+      supported_features: 32
+      state: 'on'
+    light.living_room_ceiling_spot_1:
+      min_color_temp_kelvin: 2000
+      max_color_temp_kelvin: 6535
+      effect_list:
+      - 'off'
+      - candle
+      - fire
+      - prism
+      - sparkle
+      - opal
+      - glisten
+      - underwater
+      - cosmos
+      - sunbeam
+      - enchant
+      - sunrise
+      - sunset
+      supported_color_modes:
+      - color_temp
+      - xy
+      effect:
+      color_mode:
+      brightness:
+      color_temp_kelvin:
+      hs_color:
+      rgb_color:
+      xy_color:
+      mode: normal
+      dynamics: none
+      friendly_name: Ceiling spot 1
+      supported_features: 44
+      state: 'off'
+    light.living_room_ceiling_spot_2:
+      min_color_temp_kelvin: 1801
+      max_color_temp_kelvin: 6535
+      supported_color_modes:
+      - color_temp
+      - hs
+      color_mode:
+      brightness:
+      color_temp_kelvin:
+      hs_color:
+      rgb_color:
+      xy_color:
+      friendly_name: Ceiling spot 2
+      supported_features: 32
+      state: 'off'
+    light.living_room_ceiling_spot_3:
+      min_color_temp_kelvin: 1801
+      max_color_temp_kelvin: 6535
+      supported_color_modes:
+      - color_temp
+      - hs
+      color_mode:
+      brightness:
+      color_temp_kelvin:
+      hs_color:
+      rgb_color:
+      xy_color:
+      friendly_name: Ceiling spot 3
+      supported_features: 32
+      state: 'off'
+    light.living_room_ceiling_spot_5:
+      min_color_temp_kelvin: 2700
+      max_color_temp_kelvin: 6500
+      effect_list:
+      - blue_fade
+      - blue_strobe
+      - colorjump
+      - colorloop
+      - colorstrobe
+      - cyan_fade
+      - cyan_strobe
+      - cycle_rgb
+      - cycle_seven_colors
+      - gb_cross_fade
+      - green_fade
+      - green_strobe
+      - purple_fade
+      - purple_strobe
+      - rb_cross_fade
+      - red_fade
+      - red_strobe
+      - rg_cross_fade
+      - rgb_cross_fade
+      - white_fade
+      - white_strobe
+      - yellow_fade
+      - yellow_strobe
+      - random
+      supported_color_modes:
+      - color_temp
+      - rgb
+      effect:
+      color_mode:
+      brightness:
+      color_temp_kelvin:
+      hs_color:
+      rgb_color:
+      xy_color:
+      ip_address: 198.51.100.216
+      friendly_name: Ceiling spot 5
+      supported_features: 36
+      state: 'off'
+    light.living_room_ceiling_spot_6:
+      min_color_temp_kelvin: 1801
+      max_color_temp_kelvin: 6535
+      supported_color_modes:
+      - color_temp
+      - hs
+      color_mode:
+      brightness:
+      color_temp_kelvin:
+      hs_color:
+      rgb_color:
+      xy_color:
+      friendly_name: Ceiling spot 6
+      supported_features: 32
+      state: 'off'
+    light.stairs_lamp:
+      min_color_temp_kelvin: 2700
+      max_color_temp_kelvin: 6500
+      effect_list:
+      - blue_fade
+      - blue_strobe
+      - colorjump
+      - colorloop
+      - colorstrobe
+      - cyan_fade
+      - cyan_strobe
+      - cycle_rgb
+      - cycle_seven_colors
+      - gb_cross_fade
+      - green_fade
+      - green_strobe
+      - purple_fade
+      - purple_strobe
+      - rb_cross_fade
+      - red_fade
+      - red_strobe
+      - rg_cross_fade
+      - rgb_cross_fade
+      - white_fade
+      - white_strobe
+      - yellow_fade
+      - yellow_strobe
+      - random
+      supported_color_modes:
+      - color_temp
+      - rgb
+      effect:
+      color_mode: color_temp
+      brightness: 15
+      color_temp_kelvin: 2700
+      hs_color:
+      - 28.395
+      - 65.723
+      rgb_color:
+      - 255
+      - 167
+      - 87
+      xy_color:
+      - 0.525
+      - 0.388
+      ip_address: 198.51.100.166
+      friendly_name: Stairs lamp
+      supported_features: 36
+      state: 'on'
+    light.terrace_hot_tub_wall_lamp:
+      supported_color_modes:
+      - brightness
+      color_mode:
+      brightness:
+      friendly_name: Hot tub wall lamp
+      supported_features: 0
+      state: 'off'
+    light.upstairs_hallway_spot_1:
+      min_color_temp_kelvin: 2700
+      max_color_temp_kelvin: 6500
+      effect_list:
+      - blue_fade
+      - blue_strobe
+      - colorjump
+      - colorloop
+      - colorstrobe
+      - cyan_fade
+      - cyan_strobe
+      - cycle_rgb
+      - cycle_seven_colors
+      - gb_cross_fade
+      - green_fade
+      - green_strobe
+      - purple_fade
+      - purple_strobe
+      - rb_cross_fade
+      - red_fade
+      - red_strobe
+      - rg_cross_fade
+      - rgb_cross_fade
+      - white_fade
+      - white_strobe
+      - yellow_fade
+      - yellow_strobe
+      - random
+      supported_color_modes:
+      - color_temp
+      - rgb
+      effect:
+      color_mode: color_temp
+      brightness: 15
+      color_temp_kelvin: 2700
+      hs_color:
+      - 28.395
+      - 65.723
+      rgb_color:
+      - 255
+      - 167
+      - 87
+      xy_color:
+      - 0.525
+      - 0.388
+      ip_address: 198.51.100.180
+      friendly_name: Upstairs spot 1
+      supported_features: 36
+      state: 'on'
+    light.upstairs_hallway_spot_3:
+      min_color_temp_kelvin: 1801
+      max_color_temp_kelvin: 6535
+      supported_color_modes:
+      - color_temp
+      - hs
+      color_mode: color_temp
+      brightness: 16
+      color_temp_kelvin: 3389
+      hs_color:
+      - 27.291
+      - 47.241
+      rgb_color:
+      - 255
+      - 189
+      - 135
+      xy_color:
+      - 0.462
+      - 0.375
+      friendly_name: Upstairs spot 3
+      supported_features: 32
+      state: 'on'
+    light.stairs_middle_lamp:
+      min_color_temp_kelvin: 1801
+      max_color_temp_kelvin: 6535
+      supported_color_modes:
+      - color_temp
+      - hs
+      color_mode: hs
+      brightness: 16
+      color_temp_kelvin:
+      hs_color:
+      - 351.496
+      - 53.543
+      rgb_color:
+      - 255
+      - 118
+      - 138
+      xy_color:
+      - 0.519
+      - 0.295
+      friendly_name: Middle of stairs
+      supported_features: 32
+      state: 'on'
+    light.living_room_bar_ceiling_1_2:
+      state: 'on'
+      brightness: 30
+    light.moroccan_lamp:
+      state: 'on'
+      brightness: 16
+    light.pool_zone:
+      state: 'on'
+      brightness: 16
+    light.smart_rgbtw_bulb:
+      state: 'on'
+      brightness: 16
+  icon: mdi:movie
+  metadata: {}
+- id: '1770051697225'
+  name: Dim
+  entities:
+    light.living_room_bar_led:
+      min_color_temp_kelvin: 2127
+      max_color_temp_kelvin: 6535
+      supported_color_modes:
+      - color_temp
+      - hs
+      - xy
+      color_mode: hs
+      brightness: 15
+      color_temp_kelvin:
+      hs_color:
+      - 42.52
+      - 31.89
+      rgb_color:
+      - 255
+      - 231
+      - 174
+      xy_color:
+      - 0.395
+      - 0.386
+      friendly_name: Bar LED
+      supported_features: 32
+      state: 'on'
+    light.living_room_ceiling_spot_5:
+      min_color_temp_kelvin: 2700
+      max_color_temp_kelvin: 6500
+      effect_list:
+      - blue_fade
+      - blue_strobe
+      - colorjump
+      - colorloop
+      - colorstrobe
+      - cyan_fade
+      - cyan_strobe
+      - cycle_rgb
+      - cycle_seven_colors
+      - gb_cross_fade
+      - green_fade
+      - green_strobe
+      - purple_fade
+      - purple_strobe
+      - rb_cross_fade
+      - red_fade
+      - red_strobe
+      - rg_cross_fade
+      - rgb_cross_fade
+      - white_fade
+      - white_strobe
+      - yellow_fade
+      - yellow_strobe
+      - random
+      supported_color_modes:
+      - color_temp
+      - rgb
+      effect:
+      color_mode:
+      brightness:
+      color_temp_kelvin:
+      hs_color:
+      rgb_color:
+      xy_color:
+      ip_address: 198.51.100.216
+      friendly_name: Ceiling spot 5
+      supported_features: 36
+      state: 'off'
+    light.living_room_mirror_picture_light_1:
+      min_color_temp_kelvin: 1801
+      max_color_temp_kelvin: 6535
+      supported_color_modes:
+      - color_temp
+      - hs
+      - xy
+      color_mode: color_temp
+      brightness: 3
+      color_temp_kelvin: 2702
+      hs_color:
+      - 28.391
+      - 65.659
+      rgb_color:
+      - 255
+      - 167
+      - 88
+      xy_color:
+      - 0.524
+      - 0.388
+      friendly_name: Mirror picture light 1
+      supported_features: 32
+      state: 'on'
+    light.living_room_mirror_picture_light_2:
+      min_color_temp_kelvin: 1801
+      max_color_temp_kelvin: 6535
+      supported_color_modes:
+      - color_temp
+      - hs
+      - xy
+      color_mode: color_temp
+      brightness: 3
+      color_temp_kelvin: 2702
+      hs_color:
+      - 28.391
+      - 65.659
+      rgb_color:
+      - 255
+      - 167
+      - 88
+      xy_color:
+      - 0.524
+      - 0.388
+      friendly_name: Mirror picture light 2
+      supported_features: 32
+      state: 'on'
+    light.upstairs_hallway_spot_1:
+      min_color_temp_kelvin: 2700
+      max_color_temp_kelvin: 6500
+      effect_list:
+      - blue_fade
+      - blue_strobe
+      - colorjump
+      - colorloop
+      - colorstrobe
+      - cyan_fade
+      - cyan_strobe
+      - cycle_rgb
+      - cycle_seven_colors
+      - gb_cross_fade
+      - green_fade
+      - green_strobe
+      - purple_fade
+      - purple_strobe
+      - rb_cross_fade
+      - red_fade
+      - red_strobe
+      - rg_cross_fade
+      - rgb_cross_fade
+      - white_fade
+      - white_strobe
+      - yellow_fade
+      - yellow_strobe
+      - random
+      supported_color_modes:
+      - color_temp
+      - rgb
+      effect:
+      color_mode: color_temp
+      brightness: 15
+      color_temp_kelvin: 2700
+      hs_color:
+      - 28.395
+      - 65.723
+      rgb_color:
+      - 255
+      - 167
+      - 87
+      xy_color:
+      - 0.525
+      - 0.388
+      ip_address: 198.51.100.180
+      friendly_name: Upstairs spot 1
+      supported_features: 36
+      state: 'on'
+    light.upstairs_hallway_spot_3:
+      min_color_temp_kelvin: 1801
+      max_color_temp_kelvin: 6535
+      supported_color_modes:
+      - color_temp
+      - hs
+      - xy
+      color_mode: color_temp
+      brightness: 16
+      color_temp_kelvin: 3389
+      hs_color:
+      - 27.291
+      - 47.241
+      rgb_color:
+      - 255
+      - 189
+      - 135
+      xy_color:
+      - 0.462
+      - 0.375
+      friendly_name: Upstairs spot 3
+      supported_features: 32
+      state: 'on'
+    light.living_room_bar_ceiling_1:
+      min_color_temp_kelvin: 2500
+      max_color_temp_kelvin: 6500
+      supported_color_modes:
+      - color_temp
+      - hs
+      color_mode: color_temp
+      brightness: 3
+      color_temp_kelvin: 2500
+      hs_color:
+      - 28.874
+      - 72.522
+      rgb_color:
+      - 255
+      - 159
+      - 70
+      xy_color:
+      - 0.546
+      - 0.389
+      friendly_name: Bar Ceiling 1
+      supported_features: 32
+      state: 'on'
+    number.bulb_rgbcw_3900e5_effect_speed:
+      min: 1
+      max: 100
+      step: 1
+      mode: slider
+      ip_address: 198.51.100.180
+      friendly_name: Upstairs spot 1 Effect speed
+      state: '87'
+    number.bulb_rgbcw_38f85f_effect_speed:
+      min: 1
+      max: 100
+      step: 1
+      mode: slider
+      ip_address: 198.51.100.214
+      friendly_name: Upstairs spot 2 Effect speed
+      state: '87'
+    number.bulb_rgbcw_38acb3_effect_speed:
+      restored: true
+      min: 1
+      max: 100
+      step: 1
+      mode: slider
+      friendly_name: Effect speed
+      supported_features: 0
+      state: unavailable
+    light.living_room_niche_under_stairs:
+      restored: true
+      min_color_temp_kelvin: 2700
+      max_color_temp_kelvin: 6500
+      effect_list:
+      - blue_fade
+      - blue_strobe
+      - colorjump
+      - colorloop
+      - colorstrobe
+      - cyan_fade
+      - cyan_strobe
+      - gb_cross_fade
+      - green_fade
+      - green_strobe
+      - purple_fade
+      - purple_strobe
+      - rb_cross_fade
+      - red_fade
+      - red_strobe
+      - rg_cross_fade
+      - white_fade
+      - white_strobe
+      - yellow_fade
+      - yellow_strobe
+      - random
+      supported_color_modes:
+      - color_temp
+      - rgb
+      friendly_name: Niche under stairs
+      supported_features: 36
+      state: unavailable
+    number.bulb_rgbcw_ec82cc_effect_speed:
+      restored: true
+      min: 1
+      max: 100
+      step: 1
+      mode: slider
+      friendly_name: Effect speed
+      supported_features: 0
+      state: unavailable
+    light.living_room_pool_table_lamp:
+      min_color_temp_kelvin: 2000
+      max_color_temp_kelvin: 6535
+      effect_list:
+      - 'off'
+      - candle
+      - fire
+      - prism
+      - sparkle
+      - opal
+      - glisten
+      - underwater
+      - cosmos
+      - sunbeam
+      - enchant
+      - sunrise
+      - sunset
+      supported_color_modes:
+      - color_temp
+      - xy
+      effect:
+      color_mode:
+      brightness:
+      color_temp_kelvin:
+      hs_color:
+      rgb_color:
+      xy_color:
+      mode: normal
+      dynamics: none
+      friendly_name: Pool table lamp
+      supported_features: 44
+      state: 'off'
+    light.living_room_round_ceiling_lamps:
+      supported_color_modes:
+      - brightness
+      color_mode: brightness
+      brightness: 30
+      device_id: '2'
+      zone_id: '1'
+      friendly_name: Round ceiling lamps
+      supported_features: 32
+      state: 'on'
+    light.living_room_black_mirror:
+      supported_color_modes:
+      - brightness
+      color_mode:
+      brightness:
+      device_id: '5'
+      zone_id: '2'
+      friendly_name: Black mirror
+      supported_features: 32
+      state: 'off'
+    light.terrace_corner_led_floor_lamp:
+      supported_color_modes:
+      - hs
+      - white
+      color_mode: hs
+      brightness: 3
+      hs_color:
+      - 9
+      - 67.1
+      rgb_color:
+      - 255
+      - 110
+      - 84
+      xy_color:
+      - 0.589
+      - 0.329
+      friendly_name: Corner LED floor lamp
+      supported_features: 0
+      state: 'on'
+    light.living_room_white_couch_floor_light_1:
+      min_color_temp_kelvin: 2000
+      max_color_temp_kelvin: 6535
+      effect_list:
+      - 'off'
+      - candle
+      - fire
+      - prism
+      - sparkle
+      - opal
+      - glisten
+      - underwater
+      - cosmos
+      - sunbeam
+      - enchant
+      - sunrise
+      - sunset
+      supported_color_modes:
+      - color_temp
+      - xy
+      effect: 'off'
+      color_mode: color_temp
+      brightness: 33
+      color_temp_kelvin: 2000
+      hs_color:
+      - 30.601
+      - 94.547
+      rgb_color:
+      - 255
+      - 137
+      - 14
+      xy_color:
+      - 0.598
+      - 0.383
+      mode: normal
+      dynamics: none
+      friendly_name: White couch floor light 1
+      supported_features: 44
+      state: 'on'
+    light.living_room_white_couch_floor_light_2:
+      min_color_temp_kelvin: 2000
+      max_color_temp_kelvin: 6535
+      effect_list:
+      - 'off'
+      - candle
+      - fire
+      - prism
+      - sparkle
+      - opal
+      - glisten
+      - underwater
+      - cosmos
+      - sunbeam
+      - enchant
+      - sunrise
+      - sunset
+      supported_color_modes:
+      - color_temp
+      - xy
+      effect: 'off'
+      color_mode: xy
+      brightness: 36
+      color_temp_kelvin:
+      hs_color:
+      - 276.923
+      - 40.784
+      rgb_color:
+      - 215
+      - 151
+      - 255
+      xy_color:
+      - 0.313
+      - 0.21
+      mode: normal
+      dynamics: none
+      friendly_name: White couch floor light 2
+      supported_features: 44
+      state: 'on'
+    light.terrace_red_couch_floor_light_1:
+      min_color_temp_kelvin: 2000
+      max_color_temp_kelvin: 6535
+      effect_list:
+      - 'off'
+      - candle
+      - fire
+      - prism
+      - sparkle
+      - opal
+      - glisten
+      - underwater
+      - cosmos
+      - sunbeam
+      - enchant
+      - sunrise
+      - sunset
+      supported_color_modes:
+      - color_temp
+      - xy
+      effect: 'off'
+      color_mode: color_temp
+      brightness: 28
+      color_temp_kelvin: 2000
+      hs_color:
+      - 30.601
+      - 94.547
+      rgb_color:
+      - 255
+      - 137
+      - 14
+      xy_color:
+      - 0.598
+      - 0.383
+      mode: normal
+      dynamics: none
+      friendly_name: Red couch floor light 1
+      supported_features: 44
+      state: 'on'
+    light.terrace_red_couch_floor_light_2:
+      min_color_temp_kelvin: 2000
+      max_color_temp_kelvin: 6535
+      effect_list:
+      - 'off'
+      - candle
+      - fire
+      - prism
+      - sparkle
+      - opal
+      - glisten
+      - underwater
+      - cosmos
+      - sunbeam
+      - enchant
+      - sunrise
+      - sunset
+      supported_color_modes:
+      - color_temp
+      - xy
+      effect: 'off'
+      color_mode: xy
+      brightness: 28
+      color_temp_kelvin:
+      hs_color:
+      - 276.923
+      - 40.784
+      rgb_color:
+      - 215
+      - 151
+      - 255
+      xy_color:
+      - 0.313
+      - 0.21
+      mode: normal
+      dynamics: none
+      friendly_name: Red couch floor light 2
+      supported_features: 44
+      state: 'on'
+    light.office_monitor_lightstrip:
+      min_color_temp_kelvin: 2000
+      max_color_temp_kelvin: 6535
+      effect_list:
+      - 'off'
+      - candle
+      - fire
+      - prism
+      - sparkle
+      - opal
+      - glisten
+      - underwater
+      - cosmos
+      - sunbeam
+      - enchant
+      - sunrise
+      - sunset
+      supported_color_modes:
+      - color_temp
+      - xy
+      effect:
+      color_mode:
+      brightness:
+      color_temp_kelvin:
+      hs_color:
+      rgb_color:
+      xy_color:
+      mode: normal
+      dynamics: none
+      friendly_name: Monitor lightstrip
+      supported_features: 44
+      state: 'off'
+    light.bedroom_1_night_table_lamp_left:
+      min_color_temp_kelvin: 2000
+      max_color_temp_kelvin: 6535
+      effect_list:
+      - 'off'
+      - candle
+      - fire
+      - prism
+      - sparkle
+      - opal
+      - glisten
+      - underwater
+      - cosmos
+      - sunbeam
+      - enchant
+      - sunrise
+      - sunset
+      supported_color_modes:
+      - color_temp
+      - xy
+      effect: 'off'
+      color_mode: color_temp
+      brightness: 16
+      color_temp_kelvin: 2000
+      hs_color:
+      - 30.601
+      - 94.547
+      rgb_color:
+      - 255
+      - 137
+      - 14
+      xy_color:
+      - 0.598
+      - 0.383
+      mode: normal
+      dynamics: none
+      friendly_name: Night table lamp left
+      supported_features: 44
+      state: 'on'
+    light.bedroom_1_night_table_lamp_right:
+      min_color_temp_kelvin: 2000
+      max_color_temp_kelvin: 6535
+      effect_list:
+      - 'off'
+      - candle
+      - fire
+      - prism
+      - sparkle
+      - opal
+      - glisten
+      - underwater
+      - cosmos
+      - sunbeam
+      - enchant
+      - sunrise
+      - sunset
+      supported_color_modes:
+      - color_temp
+      - xy
+      effect: 'off'
+      color_mode: color_temp
+      brightness: 16
+      color_temp_kelvin: 2000
+      hs_color:
+      - 30.601
+      - 94.547
+      rgb_color:
+      - 255
+      - 137
+      - 14
+      xy_color:
+      - 0.598
+      - 0.383
+      mode: normal
+      dynamics: none
+      friendly_name: Night table lamp right
+      supported_features: 44
+      state: 'on'
+    light.terrace_cold_plunge_wall_lamp:
+      supported_color_modes:
+      - brightness
+      color_mode: brightness
+      brightness: 3
+      friendly_name: Cold plunge wall lamp
+      supported_features: 0
+      state: 'on'
+    light.living_room_bathroom_entrance_floor_lamp:
+      min_color_temp_kelvin: 2000
+      max_color_temp_kelvin: 6535
+      effect_list:
+      - 'off'
+      - candle
+      - fire
+      - prism
+      - sparkle
+      - opal
+      - glisten
+      - underwater
+      - cosmos
+      - sunbeam
+      - enchant
+      - sunrise
+      - sunset
+      supported_color_modes:
+      - color_temp
+      - xy
+      effect: 'off'
+      color_mode: color_temp
+      brightness: 13
+      color_temp_kelvin: 2000
+      hs_color:
+      - 30.601
+      - 94.547
+      rgb_color:
+      - 255
+      - 137
+      - 14
+      xy_color:
+      - 0.598
+      - 0.383
+      mode: normal
+      dynamics: none
+      friendly_name: Bathroom entrance floor lamp
+      supported_features: 44
+      state: 'on'
+    light.living_room_moroccan_lamp:
+      supported_color_modes:
+      - brightness
+      color_mode: brightness
+      brightness: 5
+      friendly_name: Moroccan lamp
+      supported_features: 32
+      state: 'on'
+    light.living_room_bar_ceiling_2:
+      min_color_temp_kelvin: 1801
+      max_color_temp_kelvin: 6535
+      supported_color_modes:
+      - color_temp
+      - hs
+      - xy
+      color_mode:
+      brightness:
+      color_temp_kelvin:
+      hs_color:
+      rgb_color:
+      xy_color:
+      friendly_name: Bar Ceiling 2
+      supported_features: 32
+      state: 'off'
+    light.living_room_ceiling_spot_6:
+      min_color_temp_kelvin: 1801
+      max_color_temp_kelvin: 6535
+      supported_color_modes:
+      - color_temp
+      - hs
+      - xy
+      color_mode:
+      brightness:
+      color_temp_kelvin:
+      hs_color:
+      rgb_color:
+      xy_color:
+      friendly_name: Ceiling spot 6
+      supported_features: 32
+      state: 'off'
+    light.living_room_ceiling_spot_4:
+      min_color_temp_kelvin: 1801
+      max_color_temp_kelvin: 6535
+      supported_color_modes:
+      - color_temp
+      - hs
+      - xy
+      color_mode:
+      brightness:
+      color_temp_kelvin:
+      hs_color:
+      rgb_color:
+      xy_color:
+      friendly_name: Ceiling spot 4
+      supported_features: 32
+      state: 'off'
+    light.terrace_hot_tub_wall_lamp:
+      supported_color_modes:
+      - brightness
+      color_mode: brightness
+      brightness: 28
+      friendly_name: Hot tub wall lamp
+      supported_features: 0
+      state: 'on'
+    light.living_room_ceiling_spot_1:
+      min_color_temp_kelvin: 2000
+      max_color_temp_kelvin: 6535
+      effect_list:
+      - 'off'
+      - candle
+      - fire
+      - prism
+      - sparkle
+      - opal
+      - glisten
+      - underwater
+      - cosmos
+      - sunbeam
+      - enchant
+      - sunrise
+      - sunset
+      supported_color_modes:
+      - color_temp
+      - xy
+      effect:
+      color_mode:
+      brightness:
+      color_temp_kelvin:
+      hs_color:
+      rgb_color:
+      xy_color:
+      mode: normal
+      dynamics: none
+      friendly_name: Ceiling spot 1
+      supported_features: 44
+      state: 'off'
+    light.living_room_ceiling_spot_2:
+      min_color_temp_kelvin: 1801
+      max_color_temp_kelvin: 6535
+      supported_color_modes:
+      - color_temp
+      - hs
+      - xy
+      friendly_name: Ceiling spot 2
+      supported_features: 32
+      state: unavailable
+    light.living_room_ceiling_spot_3:
+      min_color_temp_kelvin: 1801
+      max_color_temp_kelvin: 6535
+      supported_color_modes:
+      - color_temp
+      - hs
+      - xy
+      friendly_name: Ceiling spot 3
+      supported_features: 32
+      state: unavailable
+    light.stairs_lamp:
+      min_color_temp_kelvin: 2700
+      max_color_temp_kelvin: 6500
+      effect_list:
+      - blue_fade
+      - blue_strobe
+      - colorjump
+      - colorloop
+      - colorstrobe
+      - cyan_fade
+      - cyan_strobe
+      - cycle_rgb
+      - cycle_seven_colors
+      - gb_cross_fade
+      - green_fade
+      - green_strobe
+      - purple_fade
+      - purple_strobe
+      - rb_cross_fade
+      - red_fade
+      - red_strobe
+      - rg_cross_fade
+      - rgb_cross_fade
+      - white_fade
+      - white_strobe
+      - yellow_fade
+      - yellow_strobe
+      - random
+      supported_color_modes:
+      - color_temp
+      - rgb
+      effect:
+      color_mode: color_temp
+      brightness: 15
+      color_temp_kelvin: 2700
+      hs_color:
+      - 28.395
+      - 65.723
+      rgb_color:
+      - 255
+      - 167
+      - 87
+      xy_color:
+      - 0.525
+      - 0.388
+      ip_address: 198.51.100.166
+      friendly_name: Stairs lamp
+      supported_features: 36
+      state: 'on'
+    light.stairs_middle_lamp:
+      min_color_temp_kelvin: 1801
+      max_color_temp_kelvin: 6535
+      supported_color_modes:
+      - color_temp
+      - hs
+      - xy
+      color_mode: hs
+      brightness: 16
+      color_temp_kelvin:
+      hs_color:
+      - 351.496
+      - 53.543
+      rgb_color:
+      - 255
+      - 118
+      - 138
+      xy_color:
+      - 0.519
+      - 0.295
+      friendly_name: Middle of stairs
+      supported_features: 32
+      state: 'on'
+    light.living_room_bar_ceiling_1_2:
+      state: 'on'
+      brightness: 3
+    light.moroccan_lamp:
+      state: 'on'
+      brightness: 3
+    light.pool_zone:
+      state: 'on'
+      brightness: 3
+    light.smart_rgbtw_bulb:
+      state: 'on'
+      brightness: 3
+  icon: mdi:ceiling-light-outline
+  metadata: {}
+- id: '1770051810360'
+  name: Movie & dinner
+  entities:
+    light.living_room_bar_ceiling_1:
+      min_color_temp_kelvin: 2500
+      max_color_temp_kelvin: 6500
+      supported_color_modes:
+      - color_temp
+      - hs
+      color_mode: color_temp
+      brightness: 38
+      color_temp_kelvin: 2500
+      hs_color:
+      - 28.874
+      - 72.522
+      rgb_color:
+      - 255
+      - 159
+      - 70
+      xy_color:
+      - 0.546
+      - 0.389
+      friendly_name: Bar Ceiling 1
+      supported_features: 32
+      state: 'on'
+    number.bulb_rgbcw_3900e5_effect_speed:
+      min: 1
+      max: 100
+      step: 1
+      mode: slider
+      ip_address: 198.51.100.180
+      friendly_name: Upstairs spot 1 Effect speed
+      state: '87'
+    number.bulb_rgbcw_38f85f_effect_speed:
+      min: 1
+      max: 100
+      step: 1
+      mode: slider
+      ip_address: 198.51.100.215
+      friendly_name: Upstairs spot 2 Effect speed
+      state: '87'
+    number.bulb_rgbcw_38acb3_effect_speed:
+      min: 1
+      max: 100
+      step: 1
+      mode: slider
+      friendly_name: Ceiling spot 3 Effect speed
+      ip_address: 198.51.100.173
+      state: '80'
+    light.living_room_niche_under_stairs:
+      min_color_temp_kelvin: 2700
+      max_color_temp_kelvin: 6500
+      effect_list:
+      - blue_fade
+      - blue_strobe
+      - colorjump
+      - colorloop
+      - colorstrobe
+      - cyan_fade
+      - cyan_strobe
+      - gb_cross_fade
+      - green_fade
+      - green_strobe
+      - purple_fade
+      - purple_strobe
+      - rb_cross_fade
+      - red_fade
+      - red_strobe
+      - rg_cross_fade
+      - white_fade
+      - white_strobe
+      - yellow_fade
+      - yellow_strobe
+      - random
+      supported_color_modes:
+      - color_temp
+      - rgb
+      friendly_name: Ceiling spot 3
+      supported_features: 36
+      effect:
+      color_mode: color_temp
+      brightness: 255
+      color_temp_kelvin: 2700
+      hs_color:
+      - 28.395
+      - 65.723
+      rgb_color:
+      - 255
+      - 167
+      - 87
+      xy_color:
+      - 0.525
+      - 0.388
+      ip_address: 198.51.100.173
+      state: 'on'
+    number.bulb_rgbcw_ec82cc_effect_speed:
+      min: 1
+      max: 100
+      step: 1
+      mode: slider
+      ip_address: 198.51.100.53
+      friendly_name: Ceiling spot 6 Effect speed
+      state: '87'
+    light.living_room_pool_table_lamp:
+      min_color_temp_kelvin: 2000
+      max_color_temp_kelvin: 6535
+      effect_list:
+      - 'off'
+      - candle
+      - fire
+      - prism
+      - sparkle
+      - opal
+      - glisten
+      - underwater
+      - cosmos
+      - sunbeam
+      - enchant
+      - sunrise
+      - sunset
+      supported_color_modes:
+      - color_temp
+      - xy
+      effect:
+      color_mode:
+      brightness:
+      color_temp_kelvin:
+      hs_color:
+      rgb_color:
+      xy_color:
+      mode: normal
+      dynamics: none
+      friendly_name: Pool table ceiling lamp
+      supported_features: 44
+      state: 'off'
+    light.living_room_round_ceiling_lamps:
+      supported_color_modes:
+      - brightness
+      color_mode: brightness
+      brightness: 38
+      device_id: '2'
+      zone_id: '1'
+      friendly_name: Living room ceiling
+      supported_features: 32
+      state: 'on'
+    light.living_room_black_mirror:
+      supported_color_modes:
+      - brightness
+      color_mode:
+      brightness:
+      device_id: '5'
+      zone_id: '2'
+      friendly_name: Living room mirror
+      supported_features: 32
+      state: 'off'
+    light.terrace_corner_led_floor_lamp:
+      supported_color_modes:
+      - hs
+      - white
+      color_mode: hs
+      brightness: 3
+      hs_color:
+      - 9
+      - 67.1
+      rgb_color:
+      - 255
+      - 110
+      - 84
+      xy_color:
+      - 0.589
+      - 0.329
+      friendly_name: Corner LED floor lamp
+      supported_features: 0
+      state: 'on'
+    light.living_room_white_couch_floor_light_1:
+      min_color_temp_kelvin: 2000
+      max_color_temp_kelvin: 6535
+      effect_list:
+      - 'off'
+      - candle
+      - fire
+      - prism
+      - sparkle
+      - opal
+      - glisten
+      - underwater
+      - cosmos
+      - sunbeam
+      - enchant
+      - sunrise
+      - sunset
+      supported_color_modes:
+      - color_temp
+      - xy
+      effect:
+      color_mode:
+      brightness:
+      color_temp_kelvin:
+      hs_color:
+      rgb_color:
+      xy_color:
+      mode: normal
+      dynamics: none
+      friendly_name: Hue Play 1
+      supported_features: 44
+      state: 'off'
+    light.living_room_white_couch_floor_light_2:
+      min_color_temp_kelvin: 2000
+      max_color_temp_kelvin: 6535
+      effect_list:
+      - 'off'
+      - candle
+      - fire
+      - prism
+      - sparkle
+      - opal
+      - glisten
+      - underwater
+      - cosmos
+      - sunbeam
+      - enchant
+      - sunrise
+      - sunset
+      supported_color_modes:
+      - color_temp
+      - xy
+      effect:
+      color_mode:
+      brightness:
+      color_temp_kelvin:
+      hs_color:
+      rgb_color:
+      xy_color:
+      mode: normal
+      dynamics: none
+      friendly_name: Hue Play 2
+      supported_features: 44
+      state: 'off'
+    light.terrace_red_couch_floor_light_1:
+      min_color_temp_kelvin: 2000
+      max_color_temp_kelvin: 6535
+      effect_list:
+      - 'off'
+      - candle
+      - fire
+      - prism
+      - sparkle
+      - opal
+      - glisten
+      - underwater
+      - cosmos
+      - sunbeam
+      - enchant
+      - sunrise
+      - sunset
+      supported_color_modes:
+      - color_temp
+      - xy
+      effect:
+      color_mode:
+      brightness:
+      color_temp_kelvin:
+      hs_color:
+      rgb_color:
+      xy_color:
+      mode: normal
+      dynamics: none
+      friendly_name: Hue Play 3
+      supported_features: 44
+      state: 'off'
+    light.terrace_red_couch_floor_light_2:
+      min_color_temp_kelvin: 2000
+      max_color_temp_kelvin: 6535
+      effect_list:
+      - 'off'
+      - candle
+      - fire
+      - prism
+      - sparkle
+      - opal
+      - glisten
+      - underwater
+      - cosmos
+      - sunbeam
+      - enchant
+      - sunrise
+      - sunset
+      supported_color_modes:
+      - color_temp
+      - xy
+      effect:
+      color_mode:
+      brightness:
+      color_temp_kelvin:
+      hs_color:
+      rgb_color:
+      xy_color:
+      mode: normal
+      dynamics: none
+      friendly_name: Hue Play 4
+      supported_features: 44
+      state: 'off'
+    light.office_monitor_lightstrip:
+      min_color_temp_kelvin: 2000
+      max_color_temp_kelvin: 6535
+      effect_list:
+      - 'off'
+      - candle
+      - fire
+      - prism
+      - sparkle
+      - opal
+      - glisten
+      - underwater
+      - cosmos
+      - sunbeam
+      - enchant
+      - sunrise
+      - sunset
+      supported_color_modes:
+      - color_temp
+      - xy
+      effect:
+      color_mode:
+      brightness:
+      color_temp_kelvin:
+      hs_color:
+      rgb_color:
+      xy_color:
+      mode: normal
+      dynamics: none
+      friendly_name: Hue lightstrip
+      supported_features: 44
+      state: 'off'
+    light.terrace_cold_plunge_wall_lamp:
+      supported_color_modes:
+      - brightness
+      friendly_name: Cold plunge light
+      supported_features: 0
+      state: unavailable
+    light.living_room_bathroom_entrance_floor_lamp:
+      min_color_temp_kelvin: 2000
+      max_color_temp_kelvin: 6535
+      effect_list:
+      - 'off'
+      - candle
+      - fire
+      - prism
+      - sparkle
+      - opal
+      - glisten
+      - underwater
+      - cosmos
+      - sunbeam
+      - enchant
+      - sunrise
+      - sunset
+      supported_color_modes:
+      - color_temp
+      - xy
+      effect:
+      color_mode:
+      brightness:
+      color_temp_kelvin:
+      hs_color:
+      rgb_color:
+      xy_color:
+      mode: normal
+      dynamics: none
+      friendly_name: Bathroom entrance floor lamp
+      supported_features: 44
+      state: 'off'
+    light.living_room_moroccan_lamp:
+      supported_color_modes:
+      - brightness
+      color_mode:
+      brightness:
+      friendly_name: Moroccan lamp
+      supported_features: 32
+      state: 'off'
+    light.living_room_mirror_picture_light_1:
+      min_color_temp_kelvin: 1801
+      max_color_temp_kelvin: 6535
+      supported_color_modes:
+      - color_temp
+      - hs
+      color_mode:
+      brightness:
+      color_temp_kelvin:
+      hs_color:
+      rgb_color:
+      xy_color:
+      friendly_name: Spot above couch 1
+      supported_features: 32
+      state: 'off'
+    light.living_room_mirror_picture_light_2:
+      min_color_temp_kelvin: 1801
+      max_color_temp_kelvin: 6535
+      supported_color_modes:
+      - color_temp
+      - hs
+      color_mode:
+      brightness:
+      color_temp_kelvin:
+      hs_color:
+      rgb_color:
+      xy_color:
+      friendly_name: Spot above couch 2
+      supported_features: 32
+      state: 'off'
+    light.living_room_ceiling_spot_4:
+      min_color_temp_kelvin: 1801
+      max_color_temp_kelvin: 6535
+      supported_color_modes:
+      - color_temp
+      - hs
+      color_mode: color_temp
+      brightness: 5
+      color_temp_kelvin: 2702
+      hs_color:
+      - 28.391
+      - 65.659
+      rgb_color:
+      - 255
+      - 167
+      - 88
+      xy_color:
+      - 0.524
+      - 0.388
+      friendly_name: Spot 4
+      supported_features: 32
+      state: 'on'
+    light.living_room_ceiling_spot_6:
+      min_color_temp_kelvin: 1801
+      max_color_temp_kelvin: 6535
+      supported_color_modes:
+      - color_temp
+      - hs
+      color_mode: color_temp
+      brightness: 3
+      color_temp_kelvin: 2702
+      hs_color:
+      - 28.391
+      - 65.659
+      rgb_color:
+      - 255
+      - 167
+      - 88
+      xy_color:
+      - 0.524
+      - 0.388
+      friendly_name: Spot 6
+      supported_features: 32
+      state: 'on'
+    light.bedroom_1_night_table_lamp_left:
+      state: 'on'
+      brightness: 38
+    light.bedroom_1_night_table_lamp_right:
+      state: 'on'
+      brightness: 38
+    light.living_room_bar_ceiling_2:
+      state: 'on'
+      brightness: 38
+    light.living_room_bar_led:
+      state: 'on'
+      brightness: 38
+    light.living_room_ceiling_spot_1:
+      state: 'on'
+      brightness: 77
+    light.living_room_ceiling_spot_2:
+      state: 'on'
+      brightness: 4
+    light.living_room_ceiling_spot_3:
+      state: 'on'
+      brightness: 4
+    light.living_room_ceiling_spot_5:
+      state: 'on'
+      brightness: 4
+    light.stairs_lamp:
+      state: 'on'
+      brightness: 38
+    light.terrace_hot_tub_wall_lamp:
+      state: 'on'
+      brightness: 3
+    light.upstairs_hallway_spot_1:
+      state: 'on'
+      brightness: 38
+    light.upstairs_hallway_spot_3:
+      state: 'on'
+      brightness: 38
+    light.stairs_middle_lamp:
+      state: 'on'
+      brightness: 38
+    light.living_room_bar_ceiling_1_2:
+      state: 'on'
+      brightness: 38
+    light.moroccan_lamp:
+      state: 'on'
+      brightness: 38
+    light.pool_zone:
+      state: 'on'
+      brightness: 38
+    light.smart_rgbtw_bulb:
+      state: 'on'
+      brightness: 38
+  icon: mdi:movie
+  metadata: {}
+- id: '1776392017298'
+  name: Normal
+  entities:
+    light.living_room_bar_ceiling_1:
+      min_color_temp_kelvin: 2500
+      max_color_temp_kelvin: 6500
+      supported_color_modes:
+      - color_temp
+      - hs
+      color_mode: color_temp
+      brightness: 128
+      color_temp_kelvin: 2500
+      hs_color:
+      - 28.874
+      - 72.522
+      rgb_color:
+      - 255
+      - 159
+      - 70
+      xy_color:
+      - 0.546
+      - 0.389
+      friendly_name: Bar Ceiling 1
+      supported_features: 32
+      state: 'on'
+    number.bulb_rgbcw_3900e5_effect_speed:
+      min: 1
+      max: 100
+      step: 1
+      mode: slider
+      ip_address: 198.51.100.180
+      friendly_name: Upstairs spot 1 Effect speed
+      state: '87'
+    number.bulb_rgbcw_38f85f_effect_speed:
+      min: 1
+      max: 100
+      step: 1
+      mode: slider
+      ip_address: 198.51.100.215
+      friendly_name: Upstairs spot 2 Effect speed
+      state: '87'
+    number.bulb_rgbcw_38acb3_effect_speed:
+      restored: true
+      min: 1
+      max: 100
+      step: 1
+      mode: slider
+      friendly_name: Effect speed
+      supported_features: 0
+      state: unavailable
+    light.living_room_niche_under_stairs:
+      restored: true
+      min_color_temp_kelvin: 2700
+      max_color_temp_kelvin: 6500
+      effect_list:
+      - blue_fade
+      - blue_strobe
+      - colorjump
+      - colorloop
+      - colorstrobe
+      - cyan_fade
+      - cyan_strobe
+      - gb_cross_fade
+      - green_fade
+      - green_strobe
+      - purple_fade
+      - purple_strobe
+      - rb_cross_fade
+      - red_fade
+      - red_strobe
+      - rg_cross_fade
+      - white_fade
+      - white_strobe
+      - yellow_fade
+      - yellow_strobe
+      - random
+      supported_color_modes:
+      - color_temp
+      - rgb
+      friendly_name: Niche under stairs
+      supported_features: 36
+      state: unavailable
+    number.bulb_rgbcw_ec82cc_effect_speed:
+      restored: true
+      min: 1
+      max: 100
+      step: 1
+      mode: slider
+      friendly_name: Effect speed
+      supported_features: 0
+      state: unavailable
+    light.living_room_pool_table_lamp:
+      min_color_temp_kelvin: 2000
+      max_color_temp_kelvin: 6535
+      effect_list:
+      - 'off'
+      - candle
+      - fire
+      - prism
+      - sparkle
+      - opal
+      - glisten
+      - underwater
+      - cosmos
+      - sunbeam
+      - enchant
+      - sunrise
+      - sunset
+      supported_color_modes:
+      - color_temp
+      - xy
+      effect: 'off'
+      color_mode: color_temp
+      brightness: 102
+      color_temp_kelvin: 2000
+      hs_color:
+      - 30.601
+      - 94.547
+      rgb_color:
+      - 255
+      - 137
+      - 14
+      xy_color:
+      - 0.598
+      - 0.383
+      mode: normal
+      dynamics: none
+      friendly_name: Pool table lamp
+      supported_features: 44
+      state: 'on'
+    light.living_room_round_ceiling_lamps:
+      supported_color_modes:
+      - brightness
+      color_mode: brightness
+      brightness: 102
+      device_id: '2'
+      zone_id: '1'
+      friendly_name: Round ceiling lamps
+      supported_features: 32
+      state: 'on'
+    light.living_room_black_mirror:
+      supported_color_modes:
+      - brightness
+      color_mode: brightness
+      brightness: 102
+      device_id: '5'
+      zone_id: '2'
+      friendly_name: Black mirror
+      supported_features: 32
+      state: 'on'
+    light.terrace_corner_led_floor_lamp:
+      supported_color_modes:
+      - hs
+      - white
+      color_mode: hs
+      brightness: 102
+      hs_color:
+      - 9
+      - 67.1
+      rgb_color:
+      - 255
+      - 110
+      - 84
+      xy_color:
+      - 0.589
+      - 0.329
+      friendly_name: Corner LED floor lamp
+      supported_features: 0
+      state: 'on'
+    light.living_room_white_couch_floor_light_1:
+      min_color_temp_kelvin: 2000
+      max_color_temp_kelvin: 6535
+      effect_list:
+      - 'off'
+      - candle
+      - fire
+      - prism
+      - sparkle
+      - opal
+      - glisten
+      - underwater
+      - cosmos
+      - sunbeam
+      - enchant
+      - sunrise
+      - sunset
+      supported_color_modes:
+      - color_temp
+      - xy
+      effect: 'off'
+      color_mode: color_temp
+      brightness: 102
+      color_temp_kelvin: 2000
+      hs_color:
+      - 30.601
+      - 94.547
+      rgb_color:
+      - 255
+      - 137
+      - 14
+      xy_color:
+      - 0.598
+      - 0.383
+      mode: normal
+      dynamics: none
+      friendly_name: White couch floor light 1
+      supported_features: 44
+      state: 'on'
+    light.living_room_white_couch_floor_light_2:
+      min_color_temp_kelvin: 2000
+      max_color_temp_kelvin: 6535
+      effect_list:
+      - 'off'
+      - candle
+      - fire
+      - prism
+      - sparkle
+      - opal
+      - glisten
+      - underwater
+      - cosmos
+      - sunbeam
+      - enchant
+      - sunrise
+      - sunset
+      supported_color_modes:
+      - color_temp
+      - xy
+      effect: 'off'
+      color_mode: xy
+      brightness: 102
+      color_temp_kelvin:
+      hs_color:
+      - 276.923
+      - 40.784
+      rgb_color:
+      - 215
+      - 151
+      - 255
+      xy_color:
+      - 0.313
+      - 0.21
+      mode: normal
+      dynamics: none
+      friendly_name: White couch floor light 2
+      supported_features: 44
+      state: 'on'
+    light.terrace_red_couch_floor_light_1:
+      min_color_temp_kelvin: 2000
+      max_color_temp_kelvin: 6535
+      effect_list:
+      - 'off'
+      - candle
+      - fire
+      - prism
+      - sparkle
+      - opal
+      - glisten
+      - underwater
+      - cosmos
+      - sunbeam
+      - enchant
+      - sunrise
+      - sunset
+      supported_color_modes:
+      - color_temp
+      - xy
+      effect: 'off'
+      color_mode: color_temp
+      brightness: 102
+      color_temp_kelvin: 2000
+      hs_color:
+      - 30.601
+      - 94.547
+      rgb_color:
+      - 255
+      - 137
+      - 14
+      xy_color:
+      - 0.598
+      - 0.383
+      mode: normal
+      dynamics: none
+      friendly_name: Red couch floor light 1
+      supported_features: 44
+      state: 'on'
+    light.terrace_red_couch_floor_light_2:
+      min_color_temp_kelvin: 2000
+      max_color_temp_kelvin: 6535
+      effect_list:
+      - 'off'
+      - candle
+      - fire
+      - prism
+      - sparkle
+      - opal
+      - glisten
+      - underwater
+      - cosmos
+      - sunbeam
+      - enchant
+      - sunrise
+      - sunset
+      supported_color_modes:
+      - color_temp
+      - xy
+      effect: 'off'
+      color_mode: xy
+      brightness: 102
+      color_temp_kelvin:
+      hs_color:
+      - 276.923
+      - 40.784
+      rgb_color:
+      - 215
+      - 151
+      - 255
+      xy_color:
+      - 0.313
+      - 0.21
+      mode: normal
+      dynamics: none
+      friendly_name: Red couch floor light 2
+      supported_features: 44
+      state: 'on'
+    light.office_monitor_lightstrip:
+      min_color_temp_kelvin: 2000
+      max_color_temp_kelvin: 6535
+      effect_list:
+      - 'off'
+      - candle
+      - fire
+      - prism
+      - sparkle
+      - opal
+      - glisten
+      - underwater
+      - cosmos
+      - sunbeam
+      - enchant
+      - sunrise
+      - sunset
+      supported_color_modes:
+      - color_temp
+      - xy
+      effect: 'off'
+      color_mode: color_temp
+      brightness: 102
+      color_temp_kelvin: 2732
+      hs_color:
+      - 28.327
+      - 64.71
+      rgb_color:
+      - 255
+      - 168
+      - 90
+      xy_color:
+      - 0.522
+      - 0.387
+      mode: normal
+      dynamics: none
+      friendly_name: Monitor lightstrip
+      supported_features: 44
+      state: 'on'
+    light.bedroom_1_night_table_lamp_left:
+      min_color_temp_kelvin: 2000
+      max_color_temp_kelvin: 6535
+      effect_list:
+      - 'off'
+      - candle
+      - fire
+      - prism
+      - sparkle
+      - opal
+      - glisten
+      - underwater
+      - cosmos
+      - sunbeam
+      - enchant
+      - sunrise
+      - sunset
+      supported_color_modes:
+      - color_temp
+      - xy
+      effect: 'off'
+      color_mode: color_temp
+      brightness: 102
+      color_temp_kelvin: 2000
+      hs_color:
+      - 30.601
+      - 94.547
+      rgb_color:
+      - 255
+      - 137
+      - 14
+      xy_color:
+      - 0.598
+      - 0.383
+      mode: normal
+      dynamics: none
+      friendly_name: Night table lamp left
+      supported_features: 44
+      state: 'on'
+    light.bedroom_1_night_table_lamp_right:
+      min_color_temp_kelvin: 2000
+      max_color_temp_kelvin: 6535
+      effect_list:
+      - 'off'
+      - candle
+      - fire
+      - prism
+      - sparkle
+      - opal
+      - glisten
+      - underwater
+      - cosmos
+      - sunbeam
+      - enchant
+      - sunrise
+      - sunset
+      supported_color_modes:
+      - color_temp
+      - xy
+      effect: 'off'
+      color_mode: color_temp
+      brightness: 102
+      color_temp_kelvin: 2000
+      hs_color:
+      - 30.601
+      - 94.547
+      rgb_color:
+      - 255
+      - 137
+      - 14
+      xy_color:
+      - 0.598
+      - 0.383
+      mode: normal
+      dynamics: none
+      friendly_name: Night table lamp right
+      supported_features: 44
+      state: 'on'
+    light.terrace_cold_plunge_wall_lamp:
+      supported_color_modes:
+      - brightness
+      color_mode:
+      brightness:
+      friendly_name: Cold plunge wall lamp
+      supported_features: 0
+      state: 'off'
+    light.living_room_bathroom_entrance_floor_lamp:
+      min_color_temp_kelvin: 2000
+      max_color_temp_kelvin: 6535
+      effect_list:
+      - 'off'
+      - candle
+      - fire
+      - prism
+      - sparkle
+      - opal
+      - glisten
+      - underwater
+      - cosmos
+      - sunbeam
+      - enchant
+      - sunrise
+      - sunset
+      supported_color_modes:
+      - color_temp
+      - xy
+      effect: 'off'
+      color_mode: color_temp
+      brightness: 102
+      color_temp_kelvin: 2000
+      hs_color:
+      - 30.601
+      - 94.547
+      rgb_color:
+      - 255
+      - 137
+      - 14
+      xy_color:
+      - 0.598
+      - 0.383
+      mode: normal
+      dynamics: none
+      friendly_name: Bathroom entrance floor lamp
+      supported_features: 44
+      state: 'on'
+    light.living_room_moroccan_lamp:
+      restored: true
+      supported_color_modes:
+      - brightness
+      friendly_name: Moroccan lamp
+      supported_features: 32
+      state: unavailable
+    light.living_room_ceiling_spot_5:
+      min_color_temp_kelvin: 2700
+      max_color_temp_kelvin: 6500
+      effect_list:
+      - blue_fade
+      - blue_strobe
+      - colorjump
+      - colorloop
+      - colorstrobe
+      - cyan_fade
+      - cyan_strobe
+      - cycle_rgb
+      - cycle_seven_colors
+      - gb_cross_fade
+      - green_fade
+      - green_strobe
+      - purple_fade
+      - purple_strobe
+      - rb_cross_fade
+      - red_fade
+      - red_strobe
+      - rg_cross_fade
+      - rgb_cross_fade
+      - white_fade
+      - white_strobe
+      - yellow_fade
+      - yellow_strobe
+      - random
+      supported_color_modes:
+      - color_temp
+      - rgb
+      effect:
+      color_mode: color_temp
+      brightness: 3
+      color_temp_kelvin: 2700
+      hs_color:
+      - 28.395
+      - 65.723
+      rgb_color:
+      - 255
+      - 167
+      - 87
+      xy_color:
+      - 0.525
+      - 0.388
+      ip_address: 198.51.100.216
+      friendly_name: Ceiling spot 5
+      supported_features: 36
+      state: 'on'
+    number.bulb_rgbcw_ec711e_effect_speed:
+      min: 1
+      max: 100
+      step: 1
+      mode: slider
+      ip_address: 198.51.100.216
+      friendly_name: Ceiling spot 5 Effect speed
+      state: '87'
+    light.office_mushroom_lamp:
+      supported_color_modes:
+      - onoff
+      friendly_name: Mushroom lamp
+      supported_features: 0
+      state: unavailable
+    light.upstairs_hallway_spot_3:
+      min_color_temp_kelvin: 1801
+      max_color_temp_kelvin: 6535
+      supported_color_modes:
+      - color_temp
+      - hs
+      color_mode: color_temp
+      brightness: 3
+      color_temp_kelvin: 3389
+      hs_color:
+      - 27.291
+      - 47.241
+      rgb_color:
+      - 255
+      - 189
+      - 135
+      xy_color:
+      - 0.462
+      - 0.375
+      friendly_name: Upstairs spot 3
+      supported_features: 32
+      state: 'on'
+    light.living_room_ceiling_spot_4:
+      min_color_temp_kelvin: 1801
+      max_color_temp_kelvin: 6535
+      supported_color_modes:
+      - color_temp
+      - hs
+      color_mode: color_temp
+      brightness: 3
+      color_temp_kelvin: 2702
+      hs_color:
+      - 28.391
+      - 65.659
+      rgb_color:
+      - 255
+      - 167
+      - 88
+      xy_color:
+      - 0.524
+      - 0.388
+      friendly_name: Ceiling spot 4
+      supported_features: 32
+      state: 'on'
+    light.living_room_mirror_picture_light_1:
+      min_color_temp_kelvin: 1801
+      max_color_temp_kelvin: 6535
+      supported_color_modes:
+      - color_temp
+      - hs
+      color_mode: color_temp
+      brightness: 102
+      color_temp_kelvin: 2702
+      hs_color:
+      - 28.391
+      - 65.659
+      rgb_color:
+      - 255
+      - 167
+      - 88
+      xy_color:
+      - 0.524
+      - 0.388
+      friendly_name: Mirror picture light 1
+      supported_features: 32
+      state: 'on'
+    light.living_room_mirror_picture_light_2:
+      min_color_temp_kelvin: 1801
+      max_color_temp_kelvin: 6535
+      supported_color_modes:
+      - color_temp
+      - hs
+      color_mode: color_temp
+      brightness: 102
+      color_temp_kelvin: 2702
+      hs_color:
+      - 28.391
+      - 65.659
+      rgb_color:
+      - 255
+      - 167
+      - 88
+      xy_color:
+      - 0.524
+      - 0.388
+      friendly_name: Mirror picture light 2
+      supported_features: 32
+      state: 'on'
+    light.living_room_bar_ceiling_2:
+      min_color_temp_kelvin: 1801
+      max_color_temp_kelvin: 6535
+      supported_color_modes:
+      - color_temp
+      - hs
+      color_mode: color_temp
+      brightness: 128
+      color_temp_kelvin: 2702
+      hs_color:
+      - 28.391
+      - 65.659
+      rgb_color:
+      - 255
+      - 167
+      - 88
+      xy_color:
+      - 0.524
+      - 0.388
+      friendly_name: Bar Ceiling 2
+      supported_features: 32
+      state: 'on'
+    light.living_room_bar_led:
+      min_color_temp_kelvin: 2127
+      max_color_temp_kelvin: 6535
+      supported_color_modes:
+      - color_temp
+      - hs
+      - xy
+      color_mode: hs
+      brightness: 204
+      color_temp_kelvin:
+      hs_color:
+      - 42.52
+      - 31.89
+      rgb_color:
+      - 255
+      - 231
+      - 174
+      xy_color:
+      - 0.395
+      - 0.386
+      friendly_name: Bar LED
+      supported_features: 32
+      state: 'on'
+    light.living_room_ceiling_spot_1:
+      min_color_temp_kelvin: 2000
+      max_color_temp_kelvin: 6535
+      effect_list:
+      - 'off'
+      - candle
+      - fire
+      - prism
+      - sparkle
+      - opal
+      - glisten
+      - underwater
+      - cosmos
+      - sunbeam
+      - enchant
+      - sunrise
+      - sunset
+      supported_color_modes:
+      - color_temp
+      - xy
+      effect: 'off'
+      color_mode: color_temp
+      brightness: 77
+      color_temp_kelvin: 2732
+      hs_color:
+      - 28.327
+      - 64.71
+      rgb_color:
+      - 255
+      - 168
+      - 90
+      xy_color:
+      - 0.522
+      - 0.387
+      mode: normal
+      dynamics: none
+      friendly_name: Ceiling spot 1
+      supported_features: 44
+      state: 'on'
+    light.living_room_ceiling_spot_2:
+      min_color_temp_kelvin: 1801
+      max_color_temp_kelvin: 6535
+      supported_color_modes:
+      - color_temp
+      - hs
+      color_mode: color_temp
+      brightness: 3
+      color_temp_kelvin: 2702
+      hs_color:
+      - 28.391
+      - 65.659
+      rgb_color:
+      - 255
+      - 167
+      - 88
+      xy_color:
+      - 0.524
+      - 0.388
+      friendly_name: Ceiling spot 2
+      supported_features: 32
+      state: 'on'
+    light.living_room_ceiling_spot_3:
+      min_color_temp_kelvin: 1801
+      max_color_temp_kelvin: 6535
+      supported_color_modes:
+      - color_temp
+      - hs
+      color_mode: color_temp
+      brightness: 3
+      color_temp_kelvin: 2702
+      hs_color:
+      - 28.391
+      - 65.659
+      rgb_color:
+      - 255
+      - 167
+      - 88
+      xy_color:
+      - 0.524
+      - 0.388
+      friendly_name: Ceiling spot 3
+      supported_features: 32
+      state: 'on'
+    light.living_room_ceiling_spot_6:
+      min_color_temp_kelvin: 1801
+      max_color_temp_kelvin: 6535
+      supported_color_modes:
+      - color_temp
+      - hs
+      color_mode: color_temp
+      brightness: 3
+      color_temp_kelvin: 2702
+      hs_color:
+      - 28.391
+      - 65.659
+      rgb_color:
+      - 255
+      - 167
+      - 88
+      xy_color:
+      - 0.524
+      - 0.388
+      friendly_name: Ceiling spot 6
+      supported_features: 32
+      state: 'on'
+    light.stairs_lamp:
+      min_color_temp_kelvin: 2700
+      max_color_temp_kelvin: 6500
+      effect_list:
+      - blue_fade
+      - blue_strobe
+      - colorjump
+      - colorloop
+      - colorstrobe
+      - cyan_fade
+      - cyan_strobe
+      - cycle_rgb
+      - cycle_seven_colors
+      - gb_cross_fade
+      - green_fade
+      - green_strobe
+      - purple_fade
+      - purple_strobe
+      - rb_cross_fade
+      - red_fade
+      - red_strobe
+      - rg_cross_fade
+      - rgb_cross_fade
+      - white_fade
+      - white_strobe
+      - yellow_fade
+      - yellow_strobe
+      - random
+      supported_color_modes:
+      - color_temp
+      - rgb
+      effect:
+      color_mode: color_temp
+      brightness: 102
+      color_temp_kelvin: 2700
+      hs_color:
+      - 28.395
+      - 65.723
+      rgb_color:
+      - 255
+      - 167
+      - 87
+      xy_color:
+      - 0.525
+      - 0.388
+      ip_address: 198.51.100.166
+      friendly_name: Stairs lamp
+      supported_features: 36
+      state: 'on'
+    light.terrace_hot_tub_wall_lamp:
+      supported_color_modes:
+      - brightness
+      color_mode: brightness
+      brightness: 102
+      friendly_name: Hot tub wall lamp
+      supported_features: 0
+      state: 'on'
+    light.upstairs_hallway_spot_1:
+      min_color_temp_kelvin: 2700
+      max_color_temp_kelvin: 6500
+      effect_list:
+      - blue_fade
+      - blue_strobe
+      - colorjump
+      - colorloop
+      - colorstrobe
+      - cyan_fade
+      - cyan_strobe
+      - cycle_rgb
+      - cycle_seven_colors
+      - gb_cross_fade
+      - green_fade
+      - green_strobe
+      - purple_fade
+      - purple_strobe
+      - rb_cross_fade
+      - red_fade
+      - red_strobe
+      - rg_cross_fade
+      - rgb_cross_fade
+      - white_fade
+      - white_strobe
+      - yellow_fade
+      - yellow_strobe
+      - random
+      supported_color_modes:
+      - color_temp
+      - rgb
+      effect:
+      color_mode: color_temp
+      brightness: 3
+      color_temp_kelvin: 2700
+      hs_color:
+      - 28.395
+      - 65.723
+      rgb_color:
+      - 255
+      - 167
+      - 87
+      xy_color:
+      - 0.525
+      - 0.388
+      ip_address: 198.51.100.180
+      friendly_name: Upstairs spot 1
+      supported_features: 36
+      state: 'on'
+    light.stairs_middle_lamp:
+      min_color_temp_kelvin: 1801
+      max_color_temp_kelvin: 6535
+      supported_color_modes:
+      - color_temp
+      - hs
+      color_mode: hs
+      brightness: 102
+      color_temp_kelvin:
+      hs_color:
+      - 351.496
+      - 53.543
+      rgb_color:
+      - 255
+      - 118
+      - 138
+      xy_color:
+      - 0.519
+      - 0.295
+      friendly_name: Middle of stairs
+      supported_features: 32
+      state: 'on'
+    light.living_room_bar_ceiling_1_2:
+      state: 'on'
+      brightness: 102
+    light.moroccan_lamp:
+      state: 'on'
+      brightness: 102
+    light.pool_zone:
+      state: 'on'
+      brightness: 102
+    light.smart_rgbtw_bulb:
+      state: 'on'
+      brightness: 102
+  icon: mdi:alien
+  metadata: {}
+- id: '1791090887726'
+  name: Resident B Chills
+  entities:
+    light.living_room_bar_ceiling_1:
+      min_color_temp_kelvin: 2500
+      max_color_temp_kelvin: 6500
+      supported_color_modes:
+      - color_temp
+      - hs
+      color_mode:
+      brightness:
+      color_temp_kelvin:
+      hs_color:
+      rgb_color:
+      xy_color:
+      friendly_name: Bar Ceiling 1
+      supported_features: 32
+      state: 'off'
+    number.bulb_rgbcw_3900e5_effect_speed:
+      restored: true
+      min: 1
+      max: 100
+      step: 1
+      mode: slider
+      friendly_name: Effect speed
+      supported_features: 0
+      state: unavailable
+    number.bulb_rgbcw_38f85f_effect_speed:
+      restored: true
+      min: 1
+      max: 100
+      step: 1
+      mode: slider
+      friendly_name: Effect speed
+      supported_features: 0
+      state: unavailable
+    number.bulb_rgbcw_38acb3_effect_speed:
+      restored: true
+      min: 1
+      max: 100
+      step: 1
+      mode: slider
+      friendly_name: Effect speed
+      supported_features: 0
+      state: unavailable
+    light.living_room_niche_under_stairs:
+      restored: true
+      min_color_temp_kelvin: 2700
+      max_color_temp_kelvin: 6500
+      effect_list:
+      - blue_fade
+      - blue_strobe
+      - colorjump
+      - colorloop
+      - colorstrobe
+      - cyan_fade
+      - cyan_strobe
+      - gb_cross_fade
+      - green_fade
+      - green_strobe
+      - purple_fade
+      - purple_strobe
+      - rb_cross_fade
+      - red_fade
+      - red_strobe
+      - rg_cross_fade
+      - white_fade
+      - white_strobe
+      - yellow_fade
+      - yellow_strobe
+      - random
+      supported_color_modes:
+      - color_temp
+      - rgb
+      friendly_name: Niche under stairs
+      supported_features: 36
+      state: unavailable
+    number.bulb_rgbcw_ec82cc_effect_speed:
+      restored: true
+      min: 1
+      max: 100
+      step: 1
+      mode: slider
+      friendly_name: Effect speed
+      supported_features: 0
+      state: unavailable
+    light.living_room_pool_table_lamp:
+      min_color_temp_kelvin: 2000
+      max_color_temp_kelvin: 6535
+      effect_list:
+      - 'off'
+      - candle
+      - fire
+      - prism
+      - sparkle
+      - opal
+      - glisten
+      - underwater
+      - cosmos
+      - sunbeam
+      - enchant
+      - sunrise
+      - sunset
+      supported_color_modes:
+      - color_temp
+      - xy
+      effect: 'off'
+      color_mode: color_temp
+      brightness: 38
+      color_temp_kelvin: 2000
+      hs_color:
+      - 30.601
+      - 94.547
+      rgb_color:
+      - 255
+      - 137
+      - 14
+      xy_color:
+      - 0.598
+      - 0.383
+      mode: normal
+      dynamics: none
+      friendly_name: Pool table lamp
+      supported_features: 44
+      state: 'on'
+    light.living_room_round_ceiling_lamps:
+      supported_color_modes:
+      - brightness
+      color_mode: brightness
+      brightness: 38
+      device_id: '2'
+      zone_id: '1'
+      friendly_name: Round ceiling lamps
+      supported_features: 32
+      state: 'on'
+    light.living_room_black_mirror:
+      supported_color_modes:
+      - brightness
+      color_mode:
+      brightness:
+      device_id: '5'
+      zone_id: '2'
+      friendly_name: Black mirror
+      supported_features: 32
+      state: 'off'
+    light.terrace_corner_led_floor_lamp:
+      supported_color_modes:
+      - hs
+      - white
+      friendly_name: Corner LED floor lamp
+      supported_features: 0
+      state: unavailable
+    light.living_room_white_couch_floor_light_1:
+      min_color_temp_kelvin: 2000
+      max_color_temp_kelvin: 6535
+      effect_list:
+      - 'off'
+      - candle
+      - fire
+      - prism
+      - sparkle
+      - opal
+      - glisten
+      - underwater
+      - cosmos
+      - sunbeam
+      - enchant
+      - sunrise
+      - sunset
+      supported_color_modes:
+      - color_temp
+      - xy
+      effect:
+      color_mode:
+      brightness:
+      color_temp_kelvin:
+      hs_color:
+      rgb_color:
+      xy_color:
+      mode: normal
+      dynamics: none
+      friendly_name: White couch floor light 1
+      supported_features: 44
+      state: 'off'
+    light.living_room_white_couch_floor_light_2:
+      min_color_temp_kelvin: 2000
+      max_color_temp_kelvin: 6535
+      effect_list:
+      - 'off'
+      - candle
+      - fire
+      - prism
+      - sparkle
+      - opal
+      - glisten
+      - underwater
+      - cosmos
+      - sunbeam
+      - enchant
+      - sunrise
+      - sunset
+      supported_color_modes:
+      - color_temp
+      - xy
+      effect:
+      color_mode:
+      brightness:
+      color_temp_kelvin:
+      hs_color:
+      rgb_color:
+      xy_color:
+      mode: normal
+      dynamics: none
+      friendly_name: White couch floor light 2
+      supported_features: 44
+      state: 'off'
+    light.terrace_red_couch_floor_light_1:
+      min_color_temp_kelvin: 2000
+      max_color_temp_kelvin: 6535
+      effect_list:
+      - 'off'
+      - candle
+      - fire
+      - prism
+      - sparkle
+      - opal
+      - glisten
+      - underwater
+      - cosmos
+      - sunbeam
+      - enchant
+      - sunrise
+      - sunset
+      supported_color_modes:
+      - color_temp
+      - xy
+      effect:
+      color_mode:
+      brightness:
+      color_temp_kelvin:
+      hs_color:
+      rgb_color:
+      xy_color:
+      mode: normal
+      dynamics: none
+      friendly_name: Red couch floor light 1
+      supported_features: 44
+      state: 'off'
+    light.terrace_red_couch_floor_light_2:
+      min_color_temp_kelvin: 2000
+      max_color_temp_kelvin: 6535
+      effect_list:
+      - 'off'
+      - candle
+      - fire
+      - prism
+      - sparkle
+      - opal
+      - glisten
+      - underwater
+      - cosmos
+      - sunbeam
+      - enchant
+      - sunrise
+      - sunset
+      supported_color_modes:
+      - color_temp
+      - xy
+      effect:
+      color_mode:
+      brightness:
+      color_temp_kelvin:
+      hs_color:
+      rgb_color:
+      xy_color:
+      mode: normal
+      dynamics: none
+      friendly_name: Red couch floor light 2
+      supported_features: 44
+      state: 'off'
+    light.office_monitor_lightstrip:
+      min_color_temp_kelvin: 2000
+      max_color_temp_kelvin: 6535
+      effect_list:
+      - 'off'
+      - candle
+      - fire
+      - prism
+      - sparkle
+      - opal
+      - glisten
+      - underwater
+      - cosmos
+      - sunbeam
+      - enchant
+      - sunrise
+      - sunset
+      supported_color_modes:
+      - color_temp
+      - xy
+      effect:
+      color_mode:
+      brightness:
+      color_temp_kelvin:
+      hs_color:
+      rgb_color:
+      xy_color:
+      mode: normal
+      dynamics: none
+      friendly_name: Monitor lightstrip
+      supported_features: 44
+      state: 'off'
+    light.terrace_cold_plunge_wall_lamp:
+      supported_color_modes:
+      - brightness
+      friendly_name: Cold plunge wall lamp
+      supported_features: 0
+      state: unavailable
+    light.living_room_bathroom_entrance_floor_lamp:
+      min_color_temp_kelvin: 2000
+      max_color_temp_kelvin: 6535
+      effect_list:
+      - 'off'
+      - candle
+      - fire
+      - prism
+      - sparkle
+      - opal
+      - glisten
+      - underwater
+      - cosmos
+      - sunbeam
+      - enchant
+      - sunrise
+      - sunset
+      supported_color_modes:
+      - color_temp
+      - xy
+      friendly_name: Bathroom entrance floor lamp
+      supported_features: 44
+      state: unavailable
+    light.living_room_moroccan_lamp:
+      supported_color_modes:
+      - brightness
+      color_mode: brightness
+      brightness: 117
+      friendly_name: Moroccan lamp
+      supported_features: 32
+      state: 'on'
+    light.living_room_mirror_picture_light_1:
+      min_color_temp_kelvin: 1801
+      max_color_temp_kelvin: 6535
+      supported_color_modes:
+      - color_temp
+      - hs
+      - xy
+      color_mode:
+      brightness:
+      color_temp_kelvin:
+      hs_color:
+      rgb_color:
+      xy_color:
+      friendly_name: Mirror picture light 1
+      supported_features: 32
+      state: 'off'
+    light.living_room_mirror_picture_light_2:
+      min_color_temp_kelvin: 1801
+      max_color_temp_kelvin: 6535
+      supported_color_modes:
+      - color_temp
+      - hs
+      - xy
+      color_mode:
+      brightness:
+      color_temp_kelvin:
+      hs_color:
+      rgb_color:
+      xy_color:
+      friendly_name: Mirror picture light 2
+      supported_features: 32
+      state: 'off'
+    light.living_room_ceiling_spot_4:
+      min_color_temp_kelvin: 1801
+      max_color_temp_kelvin: 6535
+      supported_color_modes:
+      - color_temp
+      - hs
+      - xy
+      color_mode:
+      brightness:
+      color_temp_kelvin:
+      hs_color:
+      rgb_color:
+      xy_color:
+      friendly_name: Ceiling spot 4
+      supported_features: 32
+      state: 'off'
+    light.living_room_ceiling_spot_6:
+      min_color_temp_kelvin: 1801
+      max_color_temp_kelvin: 6535
+      supported_color_modes:
+      - color_temp
+      - hs
+      - xy
+      color_mode:
+      brightness:
+      color_temp_kelvin:
+      hs_color:
+      rgb_color:
+      xy_color:
+      friendly_name: Ceiling spot 6
+      supported_features: 32
+      state: 'off'
+    light.bedroom_1_night_table_lamp_left:
+      min_color_temp_kelvin: 2000
+      max_color_temp_kelvin: 6535
+      effect_list:
+      - 'off'
+      - candle
+      - fire
+      - prism
+      - sparkle
+      - opal
+      - glisten
+      - underwater
+      - cosmos
+      - sunbeam
+      - enchant
+      - sunrise
+      - sunset
+      supported_color_modes:
+      - color_temp
+      - xy
+      effect: 'off'
+      color_mode: color_temp
+      brightness: 38
+      color_temp_kelvin: 2000
+      hs_color:
+      - 30.601
+      - 94.547
+      rgb_color:
+      - 255
+      - 137
+      - 14
+      xy_color:
+      - 0.598
+      - 0.383
+      mode: normal
+      dynamics: none
+      friendly_name: Night table lamp left
+      supported_features: 44
+      state: 'on'
+    light.bedroom_1_night_table_lamp_right:
+      min_color_temp_kelvin: 2000
+      max_color_temp_kelvin: 6535
+      effect_list:
+      - 'off'
+      - candle
+      - fire
+      - prism
+      - sparkle
+      - opal
+      - glisten
+      - underwater
+      - cosmos
+      - sunbeam
+      - enchant
+      - sunrise
+      - sunset
+      supported_color_modes:
+      - color_temp
+      - xy
+      effect: 'off'
+      color_mode: color_temp
+      brightness: 38
+      color_temp_kelvin: 2000
+      hs_color:
+      - 30.601
+      - 94.547
+      rgb_color:
+      - 255
+      - 137
+      - 14
+      xy_color:
+      - 0.598
+      - 0.383
+      mode: normal
+      dynamics: none
+      friendly_name: Night table lamp right
+      supported_features: 44
+      state: 'on'
+    light.living_room_bar_ceiling_2:
+      min_color_temp_kelvin: 1801
+      max_color_temp_kelvin: 6535
+      supported_color_modes:
+      - color_temp
+      - hs
+      - xy
+      color_mode:
+      brightness:
+      color_temp_kelvin:
+      hs_color:
+      rgb_color:
+      xy_color:
+      friendly_name: Bar Ceiling 2
+      supported_features: 32
+      state: 'off'
+    light.living_room_bar_led:
+      min_color_temp_kelvin: 2127
+      max_color_temp_kelvin: 6535
+      supported_color_modes:
+      - color_temp
+      - hs
+      - xy
+      color_mode: hs
+      brightness: 38
+      color_temp_kelvin:
+      hs_color:
+      - 42.52
+      - 31.89
+      rgb_color:
+      - 255
+      - 231
+      - 174
+      xy_color:
+      - 0.395
+      - 0.386
+      friendly_name: Bar LED
+      supported_features: 32
+      state: 'on'
+    light.living_room_ceiling_spot_1:
+      min_color_temp_kelvin: 2000
+      max_color_temp_kelvin: 6535
+      effect_list:
+      - 'off'
+      - candle
+      - fire
+      - prism
+      - sparkle
+      - opal
+      - glisten
+      - underwater
+      - cosmos
+      - sunbeam
+      - enchant
+      - sunrise
+      - sunset
+      supported_color_modes:
+      - color_temp
+      - xy
+      friendly_name: Ceiling spot 1
+      supported_features: 44
+      state: unavailable
+    light.living_room_ceiling_spot_2:
+      min_color_temp_kelvin: 1801
+      max_color_temp_kelvin: 6535
+      supported_color_modes:
+      - color_temp
+      - hs
+      - xy
+      friendly_name: Ceiling spot 2
+      supported_features: 32
+      state: unavailable
+    light.living_room_ceiling_spot_3:
+      min_color_temp_kelvin: 1801
+      max_color_temp_kelvin: 6535
+      supported_color_modes:
+      - color_temp
+      - hs
+      - xy
+      color_mode:
+      brightness:
+      color_temp_kelvin:
+      hs_color:
+      rgb_color:
+      xy_color:
+      friendly_name: Ceiling spot 3
+      supported_features: 32
+      state: 'off'
+    light.living_room_ceiling_spot_5:
+      min_color_temp_kelvin: 2700
+      max_color_temp_kelvin: 6500
+      effect_list:
+      - blue_fade
+      - blue_strobe
+      - colorjump
+      - colorloop
+      - colorstrobe
+      - cyan_fade
+      - cyan_strobe
+      - cycle_rgb
+      - cycle_seven_colors
+      - gb_cross_fade
+      - green_fade
+      - green_strobe
+      - purple_fade
+      - purple_strobe
+      - rb_cross_fade
+      - red_fade
+      - red_strobe
+      - rg_cross_fade
+      - rgb_cross_fade
+      - white_fade
+      - white_strobe
+      - yellow_fade
+      - yellow_strobe
+      - random
+      supported_color_modes:
+      - color_temp
+      - rgb
+      effect:
+      color_mode:
+      brightness:
+      color_temp_kelvin:
+      hs_color:
+      rgb_color:
+      xy_color:
+      ip_address: 198.51.100.216
+      friendly_name: Ceiling spot 5
+      supported_features: 36
+      state: 'off'
+    light.stairs_lamp:
+      min_color_temp_kelvin: 2700
+      max_color_temp_kelvin: 6500
+      effect_list:
+      - blue_fade
+      - blue_strobe
+      - colorjump
+      - colorloop
+      - colorstrobe
+      - cyan_fade
+      - cyan_strobe
+      - cycle_rgb
+      - cycle_seven_colors
+      - gb_cross_fade
+      - green_fade
+      - green_strobe
+      - purple_fade
+      - purple_strobe
+      - rb_cross_fade
+      - red_fade
+      - red_strobe
+      - rg_cross_fade
+      - rgb_cross_fade
+      - white_fade
+      - white_strobe
+      - yellow_fade
+      - yellow_strobe
+      - random
+      supported_color_modes:
+      - color_temp
+      - rgb
+      effect:
+      color_mode: color_temp
+      brightness: 38
+      color_temp_kelvin: 2700
+      hs_color:
+      - 28.395
+      - 65.723
+      rgb_color:
+      - 255
+      - 167
+      - 87
+      xy_color:
+      - 0.525
+      - 0.388
+      ip_address: 198.51.100.166
+      friendly_name: Stairs lamp
+      supported_features: 36
+      state: 'on'
+    light.terrace_hot_tub_wall_lamp:
+      supported_color_modes:
+      - brightness
+      color_mode: brightness
+      brightness: 3
+      friendly_name: Hot tub wall lamp
+      supported_features: 0
+      state: 'on'
+    light.upstairs_hallway_spot_1:
+      restored: true
+      min_color_temp_kelvin: 2700
+      max_color_temp_kelvin: 6500
+      effect_list:
+      - blue_fade
+      - blue_strobe
+      - colorjump
+      - colorloop
+      - colorstrobe
+      - cyan_fade
+      - cyan_strobe
+      - cycle_rgb
+      - cycle_seven_colors
+      - gb_cross_fade
+      - green_fade
+      - green_strobe
+      - purple_fade
+      - purple_strobe
+      - rb_cross_fade
+      - red_fade
+      - red_strobe
+      - rg_cross_fade
+      - rgb_cross_fade
+      - white_fade
+      - white_strobe
+      - yellow_fade
+      - yellow_strobe
+      - random
+      supported_color_modes:
+      - color_temp
+      - rgb
+      friendly_name: Upstairs spot 1
+      supported_features: 36
+      state: unavailable
+    light.upstairs_hallway_spot_2:
+      restored: true
+      min_color_temp_kelvin: 2700
+      max_color_temp_kelvin: 6500
+      effect_list:
+      - blue_fade
+      - blue_strobe
+      - colorjump
+      - colorloop
+      - colorstrobe
+      - cyan_fade
+      - cyan_strobe
+      - cycle_rgb
+      - cycle_seven_colors
+      - gb_cross_fade
+      - green_fade
+      - green_strobe
+      - purple_fade
+      - purple_strobe
+      - rb_cross_fade
+      - red_fade
+      - red_strobe
+      - rg_cross_fade
+      - rgb_cross_fade
+      - white_fade
+      - white_strobe
+      - yellow_fade
+      - yellow_strobe
+      - random
+      supported_color_modes:
+      - color_temp
+      - rgb
+      friendly_name: Upstairs spot 2
+      supported_features: 36
+      state: unavailable
+    light.upstairs_hallway_spot_3:
+      min_color_temp_kelvin: 1801
+      max_color_temp_kelvin: 6535
+      supported_color_modes:
+      - color_temp
+      - hs
+      - xy
+      color_mode: color_temp
+      brightness: 38
+      color_temp_kelvin: 3389
+      hs_color:
+      - 27.291
+      - 47.241
+      rgb_color:
+      - 255
+      - 189
+      - 135
+      xy_color:
+      - 0.462
+      - 0.375
+      friendly_name: Upstairs spot 3
+      supported_features: 32
+      state: 'on'
+    light.stairs_middle_lamp:
+      min_color_temp_kelvin: 1801
+      max_color_temp_kelvin: 6535
+      supported_color_modes:
+      - color_temp
+      - hs
+      - xy
+      color_mode: hs
+      brightness: 38
+      color_temp_kelvin:
+      hs_color:
+      - 26.929
+      - 65.748
+      rgb_color:
+      - 255
+      - 163
+      - 87
+      xy_color:
+      - 0.53
+      - 0.384
+      friendly_name: Middle of stairs
+      supported_features: 32
+      state: 'on'
+    light.living_room_bar_ceiling_1_2:
+      min_color_temp_kelvin: 2000
+      max_color_temp_kelvin: 9000
+      supported_color_modes:
+      - color_temp
+      - hs
+      color_mode:
+      brightness:
+      color_temp_kelvin:
+      hs_color:
+      rgb_color:
+      xy_color:
+      friendly_name: Bar ceiling 1
+      supported_features: 32
+      state: 'off'
+    light.moroccan_lamp:
+      supported_color_modes:
+      - brightness
+      color_mode:
+      brightness:
+      friendly_name: Moroccan lamp
+      supported_features: 32
+      state: 'off'
+    light.pool_zone:
+      min_color_temp_kelvin: 2000
+      max_color_temp_kelvin: 6535
+      supported_color_modes:
+      - color_temp
+      - xy
+      color_mode: color_temp
+      brightness: 38
+      color_temp_kelvin: 2000
+      hs_color:
+      - 30.601
+      - 94.547
+      rgb_color:
+      - 255
+      - 137
+      - 14
+      xy_color:
+      - 0.598
+      - 0.383
+      is_hue_group: true
+      hue_scenes:
+      - Cool bright
+      hue_type: zone
+      lights:
+      - Pool table lamp
+      entity_id:
+      - light.living_room_pool_table_lamp
+      dynamics: false
+      icon: mdi:lightbulb-group
+      friendly_name: Pool zone
+      supported_features: 40
+      state: 'on'
+  icon: mdi:movie
+  metadata: {}

@@ -1,0 +1,40 @@
+{{- if .Values.ingress.enabled }}
+# Human-facing route to the web UI (and the same JSON API the UI calls).
+# The audience split is deliberate and must stay:
+#   - Humans:   https://visuals.example.com (Cloudflare Access SSO in front,
+#               like every public example.com hostname) or
+#               http://visuals.example.home from the LAN.
+#   - Boards:   http://<loadBalancerIP>:8080 direct — the MatrixPortals cannot
+#               answer an SSO challenge and their URL is pinned in firmware
+#               config, so they bypass the ingress entirely and always must.
+#   - hermes:   the in-cluster Service DNS ($VISUALS_API), never a public host.
+# The ingress therefore adds a third door to the same Service, it does not
+# replace either existing one.
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: led-visualsgen
+  namespace: {{ .Release.Namespace }}
+  labels:
+    app.kubernetes.io/name: led-visualsgen
+    app.kubernetes.io/part-of: visuals
+  {{- with .Values.ingress.annotations }}
+  annotations:
+    {{- toYaml . | nindent 4 }}
+  {{- end }}
+spec:
+  ingressClassName: {{ .Values.ingress.className }}
+  rules:
+    {{- range .Values.ingress.hosts }}
+    - host: {{ .host }}
+      http:
+        paths:
+          - path: /
+            pathType: Prefix
+            backend:
+              service:
+                name: led-visualsgen
+                port:
+                  number: {{ $.Values.service.port }}
+    {{- end }}
+{{- end }}

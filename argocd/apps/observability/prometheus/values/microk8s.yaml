@@ -1,0 +1,2461 @@
+# The stock kube-prometheus-stack node-exporter group ships an alert named
+# exactly `NodeDiskIOSaturation` (threshold >10 for 30m, no device exemption).
+# It permanently false-fires on dm-4 (ubuntu-lv root LV, baseline ~15-20).
+# This batch replaces it with the dm-4-aware NodeRootLVIOSaturation +
+# NodeDiskIOSaturation pair in additionalPrometheusRulesMap (infra.node), so
+# the stock rule must be disabled or it keeps firing the dm-4 false positive.
+# See issue #78 track 9.
+defaultRules:
+  disabled:
+    NodeDiskIOSaturation: true
+    # Upstream `kube_job_failed > 0` stays lit for as long as the failed Job
+    # object exists. A CronJob keeps it (failedJobsHistoryLimit) until the
+    # next FAILURE, not until the next success, and in the backup namespaces
+    # it fires alongside BackupCronJobFailed for the same Job. Over
+    # 10-22..11-01 that was 49 series, 31 of them duplicates. Replaced by
+    # KubeJobFailedRecent (group cronjobs.failures): 24 h window, backup
+    # namespaces and canaries that have their own rules excluded (#1568).
+    KubeJobFailed: true
+
+prometheus:
+  prometheusSpec:
+    securityContext:
+      seccompProfile:
+        type: RuntimeDefault
+    # 7d p50 1,937 MiB / p95 1,993 against the previous 2Gi limit — i.e. it was
+    # living at 95 % of its ceiling. Request = p50 (Guaranteed-adjacent, last
+    # to be evicted), limit lifted so head-series growth has somewhere to go
+    # (#1064 item 8, 2026-10-20).
+    resources:
+      requests:
+        cpu: 500m
+        memory: 2Gi
+      limits:
+        memory: 3Gi
+    storageSpec:
+      volumeClaimTemplate:
+        spec:
+          storageClassName: microk8s-hostpath
+          accessModes: ["ReadWriteOnce"]
+          resources:
+            requests:
+              storage: 50Gi
+    serviceMonitorSelectorNilUsesHelmValues: false
+    serviceMonitorSelector: {}
+    serviceMonitorNamespaceSelector: {}
+    ruleSelectorNilUsesHelmValues: false
+    ruleSelector: {}
+    # No additionalScrapeConfigs. A static `dcgm-exporter` job here scraped the
+    # observability dcgm-exporter a second time beside its ServiceMonitor, so
+    # every DCGM_FI_* series and GPU alert existed twice (#1538).
+  ingress:
+    enabled: true
+    ingressClassName: public
+    hosts:
+      - prometheus.example.home
+      - prometheus.example.com
+    paths:
+      - /
+
+# MicroK8s control-plane scrape targets.
+#
+# On MicroK8s the control plane runs inside the host `kubelite` process, NOT
+# as pods, so kube-prometheus-stack's default kubeadm-style pod selector
+# matches nothing and the chart-managed Endpoints stay empty. With no
+# endpoint the `up` series is absent and KubeControllerManagerDown /
+# KubeSchedulerDown / KubeProxyDown fire as false positives (not an outage —
+# the components are healthy, just not scraped).
+#
+# Pinning `.endpoints` to the node IP (192.0.2.3) switches each Service to
+# selector-less + a manually-populated Endpoints object. kubelite serves:
+#   :10257 controller-manager (HTTPS), :10259 scheduler (HTTPS),
+#   :10249 kube-proxy (HTTP, --metrics-bind-address=0.0.0.0:10249).
+# Default chart ports already match, so only `.endpoints` is needed.
+#
+# REQUIRED COMPANION CHANGE: these ports are private-IP egress from the
+# observability namespace and are blocked by the `observability-deny-private`
+# Calico policy until whitelisted. See
+# argocd/observability/prometheus/resources/global-network-policy.yaml
+# (10249/10257/10259 added to deny-private notPorts + the scrape egress allow).
+# Pinning endpoints WITHOUT the Calico change leaves the target Down.
+kubeControllerManager:
+  endpoints:
+    - 192.0.2.3
+kubeScheduler:
+  endpoints:
+    - 192.0.2.3
+kubeProxy:
+  endpoints:
+    - 192.0.2.3
+
+# Repo-specific alerts. kube-prometheus-stack defaultRules already cover
+# Kubernetes, node, kubelet, PVC, apiserver, etcd, and prometheus health.
+# Rules below cover gaps the upstream stack cannot know about.
+# See docs/infrastructure/alerting.md for the runbook and severity policy.
+additionalPrometheusRulesMap:
+  velero:
+    groups:
+      - name: velero.backups
+        rules:
+          # Primary reliable signal: per-schedule gauge of last-attempt status.
+          # 1 = success, 0 = failure. Survives velero pod restarts (counters
+          # don't — `velero_backup_*_total` reset to 0 on restart).
+          - alert: VeleroLastBackupFailed
+            expr: velero_backup_last_status{schedule!=""} == 0
+            for: 10m
+            labels:
+              severity: critical
+              category: data-integrity
+            annotations:
+              summary: "Velero schedule {{ $labels.schedule }}: last backup failed"
+              description: "Inspect with `velero backup get` and `velero backup describe <name>`. The last attempt for this schedule did not succeed."
+              runbook: "docs/operations/velero-backup.md"
+          # Freshness, independent of how (or whether) the last attempt ended
+          # (#1190 step 5). VeleroLastBackupFailed cannot see a schedule that
+          # stops producing backups: 2026-07-28 -> 08-07 both schedules sat
+          # paused by hand for 10 days with no alert (spec.paused is live-only,
+          # not in the values file). velero_backup_last_successful_timestamp
+          # moves only on a fully Completed backup; a PartiallyFailed daily
+          # leaves it alone (11-02: one partial -> 46.7 h stale), and partials
+          # are routine (#970). So the daily budget tolerates one bad night and
+          # fires on the second: 50 h. Weekly: two missed Sundays, 15 d 4 h.
+          # Ad-hoc backups (schedule="") are ignored by the name selectors.
+          - alert: VeleroBackupStale
+            expr: |
+              min by (schedule) (time() - velero_backup_last_successful_timestamp{schedule="velero-daily-backup"}) > 180000
+                or
+              min by (schedule) (time() - velero_backup_last_successful_timestamp{schedule="velero-weekly-full-backup"}) > 1310400
+            for: 30m
+            labels:
+              severity: critical
+              category: data-integrity
+            annotations:
+              summary: "Velero schedule {{ $labels.schedule }}: no Completed backup in {{ $value | humanizeDuration }}"
+              description: "Nothing has fully completed for this schedule within its budget (daily 50 h, weekly 15 d 4 h). Check `kubectl -n velero get schedules` (PAUSED column) and `kubectl -n velero get backups.velero.io --sort-by=.metadata.creationTimestamp | tail` for a run of PartiallyFailed/Failed."
+              runbook: "docs/operations/velero-backup.md"
+          # The timestamp series is not restored on a velero restart: it is
+          # absent until the next Completed backup (692 of 2160 ten-minute
+          # samples absent over 10-24 -> 11-08). If velero restarts and then
+          # stops backing up, VeleroBackupStale has nothing to evaluate, so
+          # this twin carries the same 50 h budget.
+          - alert: VeleroBackupSuccessMetricMissing
+            expr: absent(velero_backup_last_successful_timestamp{schedule="velero-daily-backup"})
+            for: 50h
+            labels:
+              severity: critical
+              category: data-integrity
+            annotations:
+              summary: "Velero has reported no Completed daily backup for 50 h"
+              description: "velero_backup_last_successful_timestamp{schedule=\"velero-daily-backup\"} has been absent for 50 h: either velero is not being scraped, or it restarted and no daily has fully completed since. Check `kubectl -n velero get schedules` and the latest daily backups."
+              runbook: "docs/operations/velero-backup.md"
+          - alert: VeleroBackupFailureRateRising
+            # Counter-based secondary signal. increase() handles counter
+            # resets correctly, but the velero counter increments are
+            # unreliable on this version, so we keep this only as a low-prio
+            # backstop and don't page on it.
+            expr: increase(velero_backup_failure_total[1h]) > 0
+            for: 5m
+            labels:
+              severity: warning
+              category: data-integrity
+            annotations:
+              summary: "Velero recorded a backup failure for schedule {{ $labels.schedule }}"
+              description: "{{ $value }} failure(s) seen in the last hour."
+              runbook: "docs/operations/velero-backup.md"
+          - alert: VeleroBackupPartialFailures
+            expr: increase(velero_backup_partial_failure_total[1h]) > 0
+            for: 5m
+            labels:
+              severity: warning
+              category: data-integrity
+            annotations:
+              summary: "Velero backup partially failed for schedule {{ $labels.schedule }}"
+              description: "Some resources/volumes were skipped. Inspect the backup with `velero backup describe <name>`."
+              runbook: "docs/operations/velero-backup.md"
+          - alert: VeleroRestoreFailed
+            expr: increase(velero_restore_failed_total[1h]) > 0
+            for: 5m
+            labels:
+              severity: critical
+              category: data-integrity
+            annotations:
+              summary: "Velero restore failed"
+              description: "{{ $value }} restore failure(s) in the last hour."
+              runbook: "docs/operations/velero-backup.md"
+          # The monthly restore-validation Job is the only automated proof that
+          # a scheduled backup restores — manifests, PV data, and a pod that
+          # starts on it. It failed on every run from its creation (2026-05-31)
+          # to 2026-10 unnoticed: its only coverage was BackupCronJobFailed, a
+          # warning in the #594 wall (the script selected the label
+          # `daily-backup`; the schedule is `velero-daily-backup`).
+          # Two rules: a failed run in the last 7 days (the Job's
+          # ttlSecondsAfterFinished is 7 d, overriding Kyverno's 24 h default,
+          # so the Job and its log live exactly as long as the alert), and no
+          # success in 40 days (monthly cadence + grace, covers "never ran" and
+          # "never succeeded"; KSM omits or zeroes last_successful_time when
+          # null). Only Jobs the CronJob controller created update
+          # lastSuccessfulTime — a `kubectl create job --from=cronjob` run does
+          # not clear Stale; it does count for Failed if named
+          # restore-validation-manual-<ts>. Excluded from BackupCronJobFailed
+          # below so a failure pages once, here, not twice.
+          - alert: VeleroRestoreValidationFailed
+            expr: |
+              kube_job_status_failed{namespace="velero", job_name=~"restore-validation-.*"} > 0
+                and on(namespace, job_name)
+              (time() - kube_job_status_start_time < 604800)
+            for: 15m
+            labels:
+              severity: critical
+              category: data-integrity
+            annotations:
+              summary: "Velero restore validation failed ({{ $labels.job_name }})"
+              description: "The monthly restore test did not pass: a scheduled backup could not be restored with its PV data, or the restored pod did not start. `kubectl logs -n velero job/{{ $labels.job_name }}` has the failing step for 7 days (then Loki: `{namespace=\"velero\", pod=~\"{{ $labels.job_name }}.*\"}`); the velero Restore object is deleted on exit, so the log is the record."
+              runbook: "docs/operations/disaster-recovery-testing.md"
+          - alert: VeleroRestoreValidationStale
+            expr: |
+              (time() - kube_cronjob_created{namespace="velero", cronjob="restore-validation"}) > 3456000
+                unless on(namespace, cronjob)
+              (
+                (time() - kube_cronjob_status_last_successful_time{namespace="velero", cronjob="restore-validation"}) < 3456000
+              )
+                unless on(namespace, cronjob)
+              (kube_cronjob_spec_suspend == 1)
+            for: 1h
+            labels:
+              severity: critical
+              category: data-integrity
+            annotations:
+              summary: "No successful Velero restore validation in 40 days"
+              description: "restore-validation has not passed a scheduled run in the last 40 days (or ever). A manual `kubectl create job -n velero --from=cronjob/restore-validation restore-validation-manual-$(date +%s)` shows whether a restore works now, but does not clear this alert — only the next scheduled run (1st of the month, 14:00 UTC) does."
+              runbook: "docs/operations/disaster-recovery-testing.md"
+          # Kopia repository maintenance (#1080). velero 1.14's
+          # BackupRepository reconciler runs maintenance synchronously and one
+          # repo at a time, so one stuck `<repo>-maintain-job-*` blocks every
+          # other repo's maintenance and every new repo's init (a backup
+          # needing it times out). On 2026-10-12 the MinIO `ai` repo ran one
+          # 07:55→18:14 UTC (killed) behind the walkMu listing convoy (#1079).
+          # Normal runs: ≤ 30 min max completion−start over 2026-10-23→11-02
+          # (media-default 1787 s, ai-default 1583 s; Prometheus retention
+          # starts 10-23); the worst seen stall, midas 2026-10-20, was 80 min.
+          # 2 h clears all of those and catches the >10 h shape early.
+          # Matches both name shapes velero uses: `<repo>-maintain-job-<ts>`
+          # and, for long repo names, `repo-maintain-job-<ts>`.
+          - alert: VeleroRepoMaintenanceJobLong
+            expr: |
+              (time() - kube_job_status_start_time{namespace="velero", job_name=~".*maintain-job-.*"}) > 7200
+                and on(namespace, job_name)
+              kube_job_status_active{namespace="velero", job_name=~".*maintain-job-.*"} > 0
+            for: 5m
+            labels:
+              severity: warning
+              category: backup
+            annotations:
+              summary: "Velero repo maintenance {{ $labels.job_name }} running > 2 h"
+              description: "Kopia maintenance job {{ $labels.job_name }} has been active for {{ $value | humanizeDuration }}. velero 1.14 runs maintenance one repo at a time and blocks on it, so every other repo's maintenance and any new repo init are queued behind it. Check `kubectl logs -n velero job/{{ $labels.job_name }}` (a MinIO listing stall shows as a long gap after `Cleaning up old index blobs`), and the repo's `spec.maintenanceFrequency`."
+              runbook: "docs/operations/velero-backup.md#repository-maintenance"
+          # #1112: backups stuck `Deleting`. When a repo cannot be opened every
+          # DeleteBackupRequest fails and is re-created hourly (5 backups stuck
+          # on 2026-10-13/14), so the failure counter climbs. Zero failures in
+          # the retained history; 2 in 6 h tolerates one transient error, and
+          # >= 2 also sidesteps a newborn series that starts at 1.
+          - alert: VeleroBackupDeletionFailing
+            expr: |
+              sum by (schedule) (increase(velero_backup_deletion_failure_total[6h])) >= 2
+            for: 15m
+            labels:
+              severity: warning
+              category: backup
+            annotations:
+              summary: "Velero backup deletions are failing ({{ $labels.schedule }})"
+              description: "{{ $value | humanize }} backup deletions failed in 6 h for schedule {{ $labels.schedule }}: expired backups are piling up in `Deleting` and their data is not being pruned. `kubectl -n velero get deletebackuprequests -o custom-columns=N:.metadata.name,P:.status.phase,E:.status.errors` shows the error; repo-open failures also fire VeleroRepositoryCannotOpen."
+              runbook: "docs/operations/velero-backup.md#repository-maintenance"
+          # restic B2 jobs running close to their memory limit (#1916).
+          # `forget --prune` holds the whole index in RAM; nas-b2-backup's
+          # scheduled runs peaked at 0.83-0.94 of their 2Gi limit for a week
+          # with no signal, until a manual run was OOMKilled mid-prune on
+          # 2026-11-09 (incident-2026-11-08-nas-b2-check-evicted.md, addendum).
+          # Job pods are short-lived, so both sides take max_over_time over a
+          # day: a run that came close keeps warning for ~24 h after its pod is
+          # gone. cAdvisor samples miss the final spike (the OOMKilled pod read
+          # 0.86), so 0.85 is the useful threshold, not 0.95.
+          - alert: ResticBackupMemoryHeadroomLow
+            expr: |
+              max by (namespace, pod, container) (
+                max_over_time(container_memory_working_set_bytes{namespace=~"velero|immich", container=~"restic.*"}[1d])
+              )
+                /
+              max by (namespace, pod, container) (
+                max_over_time(kube_pod_container_resource_limits{namespace=~"velero|immich", container=~"restic.*", resource="memory"}[1d])
+              )
+                > 0.85
+            for: 10m
+            labels:
+              severity: warning
+              category: backup
+            annotations:
+              summary: "{{ $labels.namespace }}/{{ $labels.pod }} restic used {{ $value | humanizePercentage }} of its memory limit"
+              description: "A restic backup container peaked above 85% of its memory limit in the last 24 h. The next prune or check can be OOMKilled (the snapshot is usually saved first, but retention and verification stop). Raise the container's limit in its CronJob (the request can stay low) and compare with `max_over_time(container_memory_working_set_bytes{container=~\"restic.*\"}[7d])`."
+              runbook: "docs/operations/b2-offsite-backup.md"
+
+  # Alert when write-heavy namespaces regress to NFS storage (issue #256).
+  # kube_persistentvolumeclaim_info comes from kube-state-metrics (bundled
+  # with kube-prometheus-stack). The storageclass label matches the SC name
+  # set in spec.storageClassName. Fires only for the Tier 1 namespaces where
+  # NFS was the root cause of load-avg spiking to 28 (2026-05-10 incident).
+  nfs-pvc-regression:
+    groups:
+      - name: storage.nfs-regression
+        rules:
+          - alert: Tier1NfsPvcDetected
+            # Baseline (2026-10-24, #1285): the NFS PVCs below are intentional
+            # per docs/infrastructure/storage-pvcs.md (model weights, NAS-backed
+            # recordings, low-QPS config dirs) and fired continuously for months,
+            # so the rule could not show a *new* NFS PVC. Add a name here only
+            # with a sentence in storage-pvcs.md saying why it stays on NFS.
+            expr: |
+              kube_persistentvolumeclaim_info{
+                storageclass="nfs",
+                namespace=~"observability|ai",
+                persistentvolumeclaim!~"codex-bridge-auth|comfyui-data|diction-gateway-keys|frigate-media|ollama-data|open-webui|grafana|pushgateway-prometheus-pushgateway"
+              } == 1
+            for: 5m
+            labels:
+              severity: warning
+              category: storage
+            annotations:
+              summary: "New NFS PVC in Tier 1 namespace {{ $labels.namespace }}: {{ $labels.persistentvolumeclaim }}"
+              description: |
+                A PVC bound to the 'nfs' storage class appeared in a Tier 1 namespace and is
+                not in the rule's intentional baseline. Tier 1 namespaces (observability, ai)
+                were migrated off NFS in issue #256 to eliminate write-latency-induced load
+                spikes. Decide with docs/infrastructure/storage-pvcs.md ("Choosing a storage
+                class"): fsync-bound state → migrate to microk8s-hostpath (pattern in PR #355);
+                config/model/media data → add the name to the baseline in the rule and the doc.
+              runbook: "docs/infrastructure/storage-pvcs.md"
+
+  cronjobs:
+    groups:
+      - name: cronjobs.failures
+        rules:
+          # `hermes` added 2026-08-27, to all four alerts in this group. The
+          # namespace has had a daily NAS backup CronJob since 2026-08-11 and was
+          # never added to these regexes, so its retention prune failing on two
+          # consecutive nights (2026-08-26, 2026-08-27) produced no
+          # BackupCronJobFailed and no BackupCronJobStale — only the generic
+          # upstream KubeJobFailed. A namespace list is a per-namespace opt-in:
+          # every new namespace with a backup job must be added here or its
+          # backups are unmonitored by construction.
+          # docs/operations/incident-2026-08-27-hermes-ca-bundle-crashloop.md
+          # Critical CronJobs (backup/data jobs) — anything failed for >15m pages.
+          # `velero` namespace added in #620 for the velero-b2-mirror CronJob.
+          # Scoped to Jobs started in the last 24 h (2026-10-21): with
+          # `failedJobsHistoryLimit: 1` a CronJob keeps its last failed Job
+          # until the *next* failure, so this rule had been firing continuously
+          # on Jobs from 2026-05-26 for namespaces whose backups had succeeded
+          # every night since — 21 standing instances, which is how six
+          # `openclaw-backup-periodic` and two openfang CronJobs that had not
+          # succeeded since spring sat in the same list unnoticed.
+          # docs/operations/incident-2026-10-21-openclaw-openfang-backup-legs-dead.md
+          - alert: BackupCronJobFailed
+            expr: |
+              kube_job_status_failed{
+                namespace=~"openclaw.*|hermes|openfang|agent-d|midas|home-assistant|media|velero",
+                job_name!~"restore-validation-.*"
+              } > 0
+                and on(namespace, job_name)
+              (time() - kube_job_status_start_time < 86400)
+            for: 15m
+            labels:
+              severity: warning
+              category: data-integrity
+            annotations:
+              summary: "CronJob {{ $labels.job_name }} failed in {{ $labels.namespace }}"
+              description: "Job started in the last 24h and has reported failed status for >15 minutes. Check `kubectl logs -n {{ $labels.namespace }} job/{{ $labels.job_name }}`; if the pod is gone, Loki: `{namespace=\"{{ $labels.namespace }}\", pod=~\"{{ $labels.job_name }}.*\"}`."
+          # Replaces upstream KubeJobFailed (disabled under defaultRules, top
+          # of file). Covers every Job outside the BackupCronJobFailed
+          # namespaces, bounded to Jobs that started in the last 24 h, so one
+          # failed run warns for a day instead of until the next failure.
+          # The canaries are excluded because each has its own rule:
+          # CodexBridgeCanaryFailing, SpeechApiCanaryStale and
+          # LangfuseIntegrityCanary*. A new backup namespace must be added to
+          # BOTH regexes (#1568).
+          - alert: KubeJobFailedRecent
+            expr: |
+              kube_job_failed{
+                job="kube-state-metrics",
+                namespace!~"openclaw.*|hermes|openfang|agent-d|midas|home-assistant|media|velero",
+                job_name!~"(codex-bridge-canary|speech-canary|langfuse-integrity-canary)-[0-9]+"
+              } > 0
+                and on(namespace, job_name)
+              (time() - kube_job_status_start_time < 86400)
+            for: 15m
+            labels:
+              severity: warning
+              category: uptime
+            annotations:
+              summary: "Job {{ $labels.namespace }}/{{ $labels.job_name }} failed"
+              description: "The Job started in the last 24 h and has reported failed for 15 min. `kubectl logs -n {{ $labels.namespace }} job/{{ $labels.job_name }}`; if the pod is gone, Loki: `{namespace=\"{{ $labels.namespace }}\", pod=~\"{{ $labels.job_name }}.*\"}`. Backup namespaces are covered by BackupCronJobFailed instead."
+          - alert: CronJobOverdue
+            # Works for any schedule (hourly, daily, weekly): fires when the
+            # controller's planned next-run time has passed by >1 min and
+            # stayed past for 15 min — i.e. the next Job hasn't been created.
+            expr: |
+              time() > (kube_cronjob_next_schedule_time{
+                namespace=~"openclaw.*|hermes|openfang|agent-d|midas|home-assistant|media|tools|velero|immich"
+              } + 60)
+            for: 15m
+            labels:
+              severity: warning
+              category: uptime
+            annotations:
+              summary: "CronJob {{ $labels.namespace }}/{{ $labels.cronjob }} is overdue"
+              description: "Next scheduled run was over 15 minutes ago. CronJob may be suspended, controller-manager unhealthy, or Job creation failing. Check `kubectl describe cronjob -n {{ $labels.namespace }} {{ $labels.cronjob }}`."
+          - alert: BackupCronJobNeverSucceeded
+            # Fires when a backup CronJob is >25h old and has never recorded a
+            # successful completion (kube_cronjob_status_last_successful_time
+            # absent or zero — KSM emits 0 for null lastSuccessfulTime on some
+            # versions, and omits the metric entirely on others; the `unless`
+            # here handles both).
+            # 25h grace gives a daily job one full schedule window before
+            # alerting. Catches the "silent apk-as-nonroot exit-0 but rsync
+            # never ran" failure mode discovered in issue #578.
+            # cronjob name filter (".*backup.*|.*b2-mirror") ensures this never
+            # fires for non-backup CronJobs in the same namespaces (e.g.
+            # restore-validation in
+            # velero). The `|.*b2-mirror` alternative covers velero-b2-mirror
+            # which doesn't have "backup" in its name (PR #620).
+            # IMPORTANT: During the initial seed of velero-b2-mirror (first
+            # multi-day run) this alert WILL fire daily because the job hits
+            # its 6h activeDeadlineSeconds and gets killed before completing.
+            # Silence in Alertmanager for the seed window. See
+            # docs/operations/backup-cronjobs.md.
+            # severity: critical since 2026-10-21. "This backup leg has never
+            # produced a copy" is a recovery path that does not exist; as a
+            # warning it fired for midas/openclaw-ops `openclaw-backup-periodic`
+            # and both openfang CronJobs for months inside the #594 wall.
+            # Suspended CronJobs are excluded (velero-b2-mirror is suspended on
+            # purpose under #1190; a deliberate suspension is not a lost path).
+            # docs/operations/incident-2026-10-21-openclaw-openfang-backup-legs-dead.md
+            expr: |
+              (
+                (time() - kube_cronjob_created{
+                  namespace=~"openclaw.*|hermes|openfang|agent-d|midas|media|pihole|immich|velero",
+                  cronjob=~".*backup.*|.*b2-mirror"
+                }) > 90000
+              )
+                unless on(namespace, cronjob)
+              (
+                kube_cronjob_status_last_successful_time{
+                  namespace=~"openclaw.*|hermes|openfang|agent-d|midas|media|pihole|immich|velero",
+                  cronjob=~".*backup.*|.*b2-mirror"
+                } > 0
+              )
+                unless on(namespace, cronjob)
+              (kube_cronjob_spec_suspend == 1)
+            for: 15m
+            labels:
+              severity: critical
+              category: data-integrity
+            annotations:
+              summary: "Backup CronJob {{ $labels.namespace }}/{{ $labels.cronjob }} has never succeeded"
+              description: |
+                No lastSuccessfulTime recorded; CronJob is >25h old (at least one scheduled
+                run should have completed). Check the most recent Job:
+                `kubectl get jobs -n {{ $labels.namespace }} --sort-by=.status.startTime | tail -3`
+                then `kubectl logs -n {{ $labels.namespace }} job/<name>`.
+                Known failure mode: apk add inside non-root container silently fails (issue #578).
+              runbook: "docs/operations/backup-cronjobs.md"
+          - alert: BackupCronJobStale
+            # Fires when a backup CronJob ran successfully in the past but has
+            # not done so in the last 36h (12h grace beyond a daily schedule).
+            # Complements BackupCronJobNeverSucceeded (no history at all) and
+            # BackupCronJobFailed (non-zero exit). Together the three alerts
+            # cover every failure mode for daily backup CronJobs (issue #578).
+            # cronjob name filter prevents false positives from non-backup jobs.
+            # `|.*b2-mirror` covers velero-b2-mirror (PR #620).
+            # severity: critical since 2026-10-21 — same reasoning as
+            # CNPGBackupStale on 2026-10-13: "no fresh copy in 36 h" is a lost
+            # recovery path and belongs in the email channel. It had been firing
+            # as a warning for four `openclaw-backup-periodic` CronJobs since
+            # June (last success 2026-03-20 for agent-d).
+            expr: |
+              (
+                time() - (
+                  kube_cronjob_status_last_successful_time{
+                    namespace=~"openclaw.*|hermes|openfang|agent-d|midas|media|pihole|immich|velero",
+                    cronjob=~".*backup.*|.*b2-mirror"
+                  } > 0
+                )
+              ) > 129600
+                unless on(namespace, cronjob)
+              (kube_cronjob_spec_suspend == 1)
+            for: 15m
+            labels:
+              severity: critical
+              category: data-integrity
+            annotations:
+              summary: "Backup CronJob {{ $labels.namespace }}/{{ $labels.cronjob }} stale — last success >36h ago"
+              description: |
+                Last successful run was {{ $value | humanizeDuration }} ago. The backup
+                job is not completing or not being created. Check:
+                `kubectl get jobs -n {{ $labels.namespace }} | grep {{ $labels.cronjob }}`
+                and `kubectl logs -n {{ $labels.namespace }} job/<latest-job>`.
+              runbook: "docs/operations/backup-cronjobs.md"
+
+  gpu:
+    groups:
+      - name: gpu.dcgm
+        rules:
+          - alert: DCGMXIDError
+            # New XIDs in the last 10m from the cumulative counter (#2193). The
+            # second half catches a series' first sample, which increase()
+            # cannot see. DCGM_FI_DEV_XID_ERROR (last XID) is blank until the
+            # first XID and then latches, so it cannot drive an alert.
+            expr: |
+              sum by (gpu, UUID, modelName, xid) (increase(DCGM_EXP_XID_ERRORS_TOTAL{xid!~"13|31|43|45|68"}[10m])) > 0
+              or
+              sum by (gpu, UUID, modelName, xid) (
+                DCGM_EXP_XID_ERRORS_TOTAL{xid!~"13|31|43|45|68"}
+                unless on (gpu, UUID, xid) DCGM_EXP_XID_ERRORS_TOTAL offset 10m
+              )
+            labels:
+              severity: critical
+              category: hardware
+            annotations:
+              summary: "GPU XID {{ $labels.xid }} on GPU {{ $labels.gpu }} ({{ $labels.modelName }})"
+              description: "DCGM reported XID {{ $labels.xid }} {{ $value | humanize }} time(s) in the last 10m. Hardware or driver event: inspect `dmesg | grep -i nvrm` and `nvidia-smi`."
+              runbook: "docs/operations/incident-2026-04-23-pcie-badtlp-freeze.md"
+          - alert: DCGMXIDApplicationError
+            # XIDs 13, 31, 43, 45 and 68 are usually a CUDA process faulting or
+            # being killed (NVIDIA XID catalog), not the card.
+            expr: |
+              sum by (gpu, UUID, modelName, xid) (increase(DCGM_EXP_XID_ERRORS_TOTAL{xid=~"13|31|43|45|68"}[10m])) > 0
+              or
+              sum by (gpu, UUID, modelName, xid) (
+                DCGM_EXP_XID_ERRORS_TOTAL{xid=~"13|31|43|45|68"}
+                unless on (gpu, UUID, xid) DCGM_EXP_XID_ERRORS_TOTAL offset 10m
+              )
+            labels:
+              severity: warning
+              category: hardware
+            annotations:
+              summary: "GPU application XID {{ $labels.xid }} on GPU {{ $labels.gpu }} ({{ $labels.modelName }})"
+              description: "DCGM reported XID {{ $labels.xid }} {{ $value | humanize }} time(s) in the last 10m, usually a CUDA process faulting (ollama, frigate, speech). Check which GPU pod restarted, then `dmesg | grep -i nvrm`."
+              runbook: "docs/infrastructure/dcgm-exporter.md"
+          - alert: GPUPCIeReplays
+            expr: rate(DCGM_FI_DEV_PCIE_REPLAY_TOTAL[5m]) > 0
+            for: 10m
+            labels:
+              severity: warning
+              category: hardware
+            annotations:
+              summary: "GPU PCIe replays on {{ $labels.gpu }}"
+              description: "PCIe BadTLP replays escalated to a hard freeze on 2026-04-23. Investigate before it repeats."
+              runbook: "docs/operations/incident-2026-04-23-pcie-badtlp-freeze.md"
+          # Time spent above 95 % in the last 15 min, not 15 min
+          # *continuously* above it. The 2026-10-27 STT OOM oscillated
+          # (99 → 74 → 93 → 69 %) as a second server loaded and unloaded
+          # models, so the old `> 95 for: 15m` went pending twice for ~2 min
+          # and never fired while 11 transcriptions failed (#1496). Backtest
+          # over the 10 days Prometheus held on 2026-11-02 (15 s samples):
+          # the incident peaked at 225 s and this fires 02:30:30–02:57:00Z
+          # (OOMs 02:28–02:56); the only other excursions, two 30 s spikes
+          # to 96–98 % (10-23 21:48, 10-27 01:41), stay at 30 s. Steady state
+          # is 59–70 %. A count, not avg_over_time: the average over a
+          # new series (dcgm-exporter pod restart) has a short denominator
+          # and over-weights its first minutes. No `for`: the window smooths.
+          - alert: GPUVRAMSaturated
+            expr: |
+              count_over_time((100 * DCGM_FI_DEV_FB_USED_BYTES / (DCGM_FI_DEV_FB_USED_BYTES + DCGM_FI_DEV_FB_FREE_BYTES) > 95)[15m:15s]) * 15 >= 90
+            labels:
+              severity: warning
+              category: capacity
+            annotations:
+              summary: "GPU VRAM >95% for {{ $value | humanizeDuration }} of the last 15 min on GPU {{ $labels.gpu }} ({{ $labels.modelName }})"
+              description: "VRAM is full often enough for new allocations to fail: Ollama may split a load to the CPU, and per-request workspaces (speech, Frigate) can CUDA-OOM while the pod stays Ready. Name the holder in the NVIDIA DCGM dashboard's 'GPU Memory by Pod' panel (gpu-process-exporter) and check it against the VRAM budget."
+              runbook: "docs/infrastructure/gpu-access.md#vram-budget"
+          - alert: GPUTemperatureHigh
+            expr: DCGM_FI_DEV_GPU_TEMP_CELSIUS > 85
+            for: 5m
+            labels:
+              severity: warning
+              category: hardware
+            annotations:
+              summary: "GPU temp >85°C on {{ $labels.gpu }}"
+              description: "Sustained high temperature. Check chassis airflow and `nvidia-smi -q -d TEMPERATURE`."
+          # ollama's host memory: anon (`rss`), i.e. llama-server's host-RAM
+          # prompt cache (#1546). ollama 0.40.11 runs upstream llama-server,
+          # whose --cache-ram defaults to 8 GiB: 1.5 → 6.4 GiB over 31 h on
+          # 10-27/28 with VRAM flat. Capped at 2048 MiB by LLAMA_ARG_CACHE_RAM
+          # in argocd/ai/ollama/values/microk8s.yaml (#1551); with the cap in
+          # effect anon still reached 3.81 GiB (cache at 2,032 MiB, the rest
+          # outside it).
+          #
+          # No file-page (working set − rss) rule, on purpose. Until 2026-11-02
+          # OllamaWeightsInHostMemory watched working set > 4 GiB, which mixed
+          # anon with the model blob's page cache and came within 0.03 GiB of
+          # firing on normal operation; #1662 split it into a file-page rule
+          # (> 2 GiB, 15 min) and this one. The file-page rule fired 22:24Z
+          # the same evening on a clean 100 %-GPU load (anon 0.88 GiB, page
+          # cache 6.55 GiB, 3.26 GiB of it still active 20 min later) and was
+          # removed: with MGLRU, whether a load's page cache ages out (8 min
+          # after the 19:24 boot load) or stays active depends on reclaim
+          # elsewhere on the node, and split weights read inactive (10-31
+          # 13:21: ≤ 1.76 GiB). Splits are detected from llama-server's
+          # `offloaded N/M layers` line by the Loki rule OllamaModelSplitToCPU
+          # (argocd/observability/loki/resources/loki-rules-ollama.yaml).
+          - alert: OllamaAnonMemoryHigh
+            expr: |
+              max by (pod) (container_memory_rss{namespace="ai",container="ollama"}) > 5 * 1024 * 1024 * 1024
+            for: 15m
+            labels:
+              severity: warning
+              category: capacity
+            annotations:
+              summary: "ollama holds {{ $value | humanize1024 }}B of anon memory: the prompt cache is past its 2 GiB cap, or something new is growing"
+              description: "With LLAMA_ARG_CACHE_RAM=2048, ollama's anon memory peaked at 3.8 GiB (prompt cache at its cap plus ~1.8 GiB outside it). Above 5 GiB: in Loki, `{namespace=\"ai\",container=\"ollama\"} |= \"prompt cache is enabled\"` must show `size limit: 2048 MiB` after the last load (8192 means the variable no longer reaches llama-server); extract only the numbers from the `cache state:` lines (the log can carry prompt text). Unloading the runner frees it (`kubectl exec -n ai deploy/ollama -- ollama stop <model>`); the next request reloads it and the preload sidecar re-pins it. Cache within its cap: unexplained growth, so record `container_memory_rss` and the cache size in an issue before restarting."
+              runbook: "docs/services/ollama.md#host-memory-while-serving-llama-servers-prompt-cache"
+
+  oomkills:
+    groups:
+      - name: oom-kills
+        rules:
+          # Any container killed by the OOM killer, in any namespace.
+          #
+          # This replaced an allowlist (`KnownOOMPodRestarting`, pods
+          # `bazarr-.*|langfuse-clickhouse-.*`) on 2026-10-13. The allowlist
+          # could only ever warn about OOMs we already knew about, so
+          # buzz-psql — which the Kyverno `add-default-resources` mutation had
+          # silently capped at 512Mi — was OOM-killed 56 times over 69 days
+          # with nothing firing. Each kill took the Buzz relay's database out
+          # for 5-50 s; the relay stayed up, so the only symptom was a restart
+          # counter nobody reads.
+          # docs/operations/incident-2026-10-13-buzz-psql-oom-silent.md
+          #
+          # `last_terminated_reason` holds the reason of the MOST RECENT
+          # termination and persists after the container recovers, so it is
+          # joined against a fresh restart to scope the alert to kills that
+          # actually just happened.
+          - alert: ContainerOOMKilled
+            expr: |
+              sum by (namespace, pod, container) (
+                increase(kube_pod_container_status_restarts_total[1h])
+                and on (namespace, pod, container)
+                kube_pod_container_status_last_terminated_reason{reason="OOMKilled"} == 1
+              ) > 0
+            for: 5m
+            labels:
+              severity: warning
+              category: capacity
+            annotations:
+              summary: "{{ $labels.container }} OOM-killed in {{ $labels.namespace }}/{{ $labels.pod }}"
+              description: |
+                {{ $value }} restart(s) in the last hour, most recent termination `OOMKilled`. Check the ceiling with `kubectl get pod -n {{ $labels.namespace }} {{ $labels.pod }} -o jsonpath='{.spec.containers[*].resources}'` and the real usage with `max_over_time(container_memory_working_set_bytes{namespace="{{ $labels.namespace }}",container="{{ $labels.container }}"}[7d])`. If the workload declares no `resources` block at all, the limit you see was injected by the `add-default-resources` Kyverno policy (512Mi) — pin an explicit one rather than editing the policy.
+
+          # The same container OOM-killed again within 7 days. One kill is a
+          # warning (above) and the warning channel is, in practice, unread:
+          # on 2026-10-17 `tools/rabbitmq` fired ContainerOOMKilled into ~90
+          # standing warnings and was found three days later by asking why
+          # firecrawl-api had restarted. A repeat is no longer "a pod got
+          # unlucky" — it is a limit that is wrong (kometa: 1Gi, every run
+          # killed, 594 of 643 15-minute samples OOMKilled before #1149) or a
+          # leak (rabbitmq's Raft WAL, incident-2026-10-20) — and gets email.
+          #
+          # Episodes are counted from ALERTS rising edges of the base alert
+          # (firing now, not firing one 5-minute step earlier), summed per
+          # container across pod replacements; the `and` keeps it firing only
+          # while the base alert is — about an hour after the latest kill —
+          # instead of for seven days after a fix. Verified against history:
+          # kometa=68 at 10-20 05:40 (would have fired), rabbitmq's first
+          # kill on 10-17 correctly quiet.
+          - alert: ContainerOOMKilledRepeating
+            expr: |
+              sum by (namespace, container) (
+                count_over_time((
+                  ALERTS{alertname="ContainerOOMKilled", alertstate="firing"}
+                  unless ALERTS{alertname="ContainerOOMKilled", alertstate="firing"} offset 5m
+                )[7d:5m])
+              ) >= 2
+              and on (namespace, container)
+              sum by (namespace, container) (ALERTS{alertname="ContainerOOMKilled", alertstate="firing"}) > 0
+            labels:
+              severity: critical
+              category: capacity
+            annotations:
+              summary: "{{ $labels.namespace }}/{{ $labels.container }} OOM-killed {{ $value }} times in 7 days"
+              description: |
+                Repeat OOM kills of the same container: the limit is wrong or the process leaks. Compare the ceiling (`kubectl get pod -n {{ $labels.namespace }} -o jsonpath='{.items[*].spec.containers[?(@.name=="{{ $labels.container }}")].resources.limits.memory}'`) with the shape of `container_memory_working_set_bytes{namespace="{{ $labels.namespace }}",container="{{ $labels.container }}"}` over 7d: a sawtooth to the limit is a leak (fix the process — e.g. incident-2026-10-20-firecrawl-rabbitmq-wal-oom), a flat line pinned at the limit is an undersized limit (raise it, with the measurement in the PR).
+
+          # A kill the container SURVIVES (#1556). With the kubelet's
+          # `singleProcessOOMKill: true` only the largest task dies and the
+          # container keeps running: no restart, so ContainerOOMKilled above
+          # (restart AND last_terminated_reason) can never see it. cAdvisor's
+          # counter is the only signal, because the cgroup outlives the kill.
+          # Under group kill it is 0 everywhere (the cgroup dies with the
+          # container before a scrape), so this rule is silent until the
+          # drop-in is live. The kubelite runbook's throwaway pod tests it
+          # (docs/plans/kubelite-restart-2026-12.md 5.5).
+          - alert: ContainerProcessOOMKilled
+            expr: |
+              sum by (namespace, pod, container) (increase(container_oom_events_total{container!=""}[1h])) > 0
+            labels:
+              severity: warning
+              category: capacity
+            annotations:
+              summary: "A process in {{ $labels.namespace }}/{{ $labels.pod }} ({{ $labels.container }}) was OOM-killed; the container survived"
+              description: |
+                {{ $value }} OOM kill(s) in the last hour without a container restart (single-process OOM kill, #1556). The killed task was the container's largest: usually a runaway child, but an in-container supervisor (s6, gunicorn, Frigate's watchdog) respawns it at once, so a leak can loop with no CrashLoopBackOff to slow it. Compare `container_memory_working_set_bytes{namespace="{{ $labels.namespace }}",pod="{{ $labels.pod }}"}` with the limit. The container's next exit, for any reason, will be reported as `OOMKilled` (containerd never clears the reason).
+
+  # LiteLLM route health. Metrics come from LiteLLM's built-in prometheus
+  # callback (argocd/ai/litellm/values/microk8s.yaml litellm_settings, scraped
+  # via argocd/ai/litellm/resources/servicemonitor.yaml).
+  ingress:
+    groups:
+      - name: ingress.errors
+        rules:
+          - alert: IngressHostServerErrors
+            expr: |
+              (
+                sum by (host) (rate(nginx_ingress_controller_requests{status=~"50[234]"}[10m]))
+                  /
+                sum by (host) (rate(nginx_ingress_controller_requests[10m]))
+              ) > 0.25
+                and on (host)
+              sum by (host) (rate(nginx_ingress_controller_requests[10m])) > 0.05
+            for: 5m
+            labels:
+              severity: warning
+              category: uptime
+            annotations:
+              summary: "{{ $labels.host }}: over 25 % of requests are 502/503/504"
+              description: |
+                ingress-nginx is answering 502/503/504 to a quarter or more of the requests for {{ $labels.host }} (10 min rate, host above 0.05 req/s). By status: `sum by (status) (rate(nginx_ingress_controller_requests{host="{{ $labels.host }}",status=~"50[234]"}[10m]))`. `503` with the upstream healthy is nginx rejecting the request itself: look for `limiting` in `kubectl logs -n ingress -l app.kubernetes.io/component=controller --tail=-1 --since=15m` (both controller pods; a `limit-connections` annotation counts every HTTP/2 stream, so it breaks pages that load many assets in parallel). `502`/`504`, or `503` with no endpoints: the backend is down or restarting, `kubectl get endpoints -A | grep <service>`.
+              runbook: "docs/infrastructure/ingress-nginx.md"
+
+  # Cloudflare Tunnel connectors (#1547). Every *.example.com hostname
+  # reached from outside the LAN/Tailscale rides these connections; LAN and
+  # Tailscale clients go Pi-hole -> ingress-nginx and never touch them. On
+  # 2026-10-28 the then single cloudflared pod was killed 8 times in 41 min
+  # and every kill dropped all public hostnames, unmeasured because nothing
+  # scraped cloudflared. Source: PodMonitor cloudflared/cloudflared
+  # (argocd/cloudflared/cloudflared/resources/podmonitor.yaml). Each healthy
+  # connector reports cloudflared_tunnel_ha_connections = 4.
+  arc:
+    groups:
+      - name: arc.listeners
+        rules:
+          - alert: ArcRunnerScaleSetListenerMissing
+            expr: |
+              (
+                label_replace(vector(1), "scale_set", "gha-runners-microk8s", "", "")
+                or label_replace(vector(1), "scale_set", "ledwall-ci", "", "")
+                or label_replace(vector(1), "scale_set", "ledwall-build", "", "")
+              )
+              unless on (scale_set)
+              label_replace(gha_controller_running_listeners == 1, "scale_set", "$1", "name", "(.+)-[0-9a-f]+-listener")
+            for: 15m
+            labels:
+              severity: critical
+              category: ci
+            annotations:
+              summary: "ARC scale set {{ $labels.scale_set }} has no running listener: its jobs sit queued"
+              description: |
+                No running AutoscalingListener for {{ $labels.scale_set }} for 15 min, so GitHub jobs for it never get a runner (for gha-runners-microk8s that is every `validate`, i.e. no PR can merge). Most likely the pinned runner image was deprecated: `kubectl -n arc-runners get autoscalingrunnerset {{ $labels.scale_set }} -o jsonpath='{.status.phase}'` reads `Outdated`. Do NOT restart the controller or patch the phase first; bump the runner image in argocd/arc-runners/<set>/values/microk8s.yaml to the latest actions/runner release. On ARC 0.14.2 the bump alone re-registers the set. Also fires if the controller itself is down (no gha_* series at all).
+              runbook: "docs/infrastructure/arc-self-hosted-runners.md#deprecated-runner-wedges-the-whole-pool"
+
+      # Early warning for the same failure (#1785): the pinned runner falling
+      # behind GitHub's releases, from the arc-runner-pin-check CronJob
+      # (argocd/observability/arc-runner-pin-check/resources/). Policy in
+      # arc-self-hosted-runners.md: stay on latest or one minor behind.
+      # 2.336.0 was deprecated 30 days after it fell two minors behind.
+      - name: arc.runner-pin
+        rules:
+          - alert: ArcRunnerPinBehind
+            expr: max by (scale_set, pinned, latest) (arc_runner_pin_minors_behind) >= 1
+            for: 3d
+            labels:
+              severity: warning
+              category: ci
+            annotations:
+              summary: "ARC scale set {{ $labels.scale_set }} pins runner {{ $labels.pinned }}; {{ $labels.latest }} is out"
+              description: |
+                {{ $labels.scale_set }} has run a runner one or more minor releases behind actions/runner for 3 days. Still supported, but GitHub deprecates a pin soon after it falls two minors behind, and a deprecated pin tears the whole scale set down. Bump ghcr.io/actions/actions-runner in argocd/arc-runners/<set>/values/microk8s.yaml to {{ $labels.latest }}, one PR per Application.
+              runbook: "docs/infrastructure/arc-self-hosted-runners.md#the-runner-pin-is-a-liability-not-just-a-detail"
+          - alert: ArcRunnerPinDeprecationRisk
+            expr: max by (scale_set, pinned, latest) (arc_runner_pin_minors_behind) >= 2
+            for: 1h
+            labels:
+              severity: critical
+              category: ci
+            annotations:
+              summary: "ARC scale set {{ $labels.scale_set }} runner {{ $labels.pinned }} is two minors behind: GitHub may deprecate it any day"
+              description: |
+                {{ $labels.scale_set }} pins {{ $labels.pinned }} while {{ $labels.latest }} is out, two or more minor lines ahead. 2.336.0 was in this state for 30 days before GitHub deprecated it on 2026-11-05 and CI was down 6 h. Bump ghcr.io/actions/actions-runner in argocd/arc-runners/<set>/values/microk8s.yaml to {{ $labels.latest }} now.
+              runbook: "docs/infrastructure/arc-self-hosted-runners.md#the-runner-pin-is-a-liability-not-just-a-detail"
+          # The CronJob runs every 6 h; 24 h without a push means four runs
+          # missed. for: 7h covers the gap before the first scheduled run.
+          - alert: ArcRunnerPinCheckStale
+            expr: |
+              absent(push_time_seconds{job="arc-runner-pin-check"})
+              or
+              (time() - max(push_time_seconds{job="arc-runner-pin-check"})) > 86400
+            for: 7h
+            labels:
+              severity: warning
+              category: ci
+            annotations:
+              summary: "arc-runner-pin-check has not pushed for 24 h: ArcRunnerPinBehind is blind"
+              description: |
+                No push from the arc-runner-pin-check CronJob in 24 h. `kubectl -n observability get cronjob,jobs -l app.kubernetes.io/name=arc-runner-pin-check` and the last Job's logs (one line per scale set, then the push). Usual causes: GitHub API rate limit on the shared egress IP (unauthenticated, 60/h), the arc-runners Role missing, or pushgateway down.
+              runbook: "docs/infrastructure/arc-self-hosted-runners.md#the-runner-pin-is-a-liability-not-just-a-detail"
+
+  # Blockchain sync alerts (improvement-roadmap.md item 7).
+  #
+  # Bitcoin metrics come from bitcoin-exporter (scraped via ServiceMonitor).
+  # Ethereum metrics come from Reth's built-in metrics endpoint (execution
+  # layer) and Lighthouse's built-in metrics endpoint (consensus layer).
+  # Dashboard references:
+  #   argocd/observability/grafana/dashboards/bitcoin-dashboard-configmap.yaml
+  #   argocd/observability/grafana/dashboards/reth-dashboard-configmap.yaml
+  #   argocd/observability/grafana/dashboards/lighthouse-dashboard-configmap.yaml
+  blockchain:
+    groups:
+      - name: blockchain.sync
+        rules:
+          # Bitcoin block-rate stall: if the chain isn't advancing at all
+          # over 2 hours, the node is likely stuck (normal rate ~ 6 blocks/hr).
+          # We use deriv() over a 2h window; a sustained zero derivative
+          # means no new blocks were seen.
+          - alert: BitcoinSyncStalled
+            expr: |
+              deriv(bitcoin_blocks[2h]) == 0
+            for: 30m
+            labels:
+              severity: warning
+              category: blockchain
+            annotations:
+              summary: "Bitcoin node {{ $labels.instance }} block height not advancing"
+              description: "bitcoin_blocks has not increased in >2h. Node may be stalled, disconnected, or IBD stuck. Check `kubectl logs -n bitcoin` and peer count (`bitcoin_peers`)."
+
+          # Bitcoin peer isolation: fewer than 3 peers for a sustained
+          # period suggests network issues or misconfigured P2P.
+          - alert: BitcoinLowPeerCount
+            expr: |
+              bitcoin_peers < 3
+            for: 30m
+            labels:
+              severity: warning
+              category: blockchain
+            annotations:
+              summary: "Bitcoin node has only {{ $value }} peer(s)"
+              description: "Healthy Bitcoin nodes typically maintain 8-125 peers. Sustained low peer count risks chain stall and reduced block propagation. Check firewall rules and `kubectl logs -n bitcoin`."
+
+          # Reth (Ethereum execution layer) sync stall: block height
+          # not advancing for 30 minutes. Post-sync Ethereum produces a
+          # block every ~12s, so any 30-min plateau is abnormal.
+          - alert: RethSyncStalled
+            expr: |
+              deriv(reth_blockchain_height{namespace="ethereum"}[30m]) == 0
+            for: 15m
+            labels:
+              severity: warning
+              category: blockchain
+            annotations:
+              summary: "Reth execution layer block height stalled"
+              description: "reth_blockchain_height has not increased in >30 min. Ethereum produces blocks every ~12s, so this indicates a sync or peering problem. Check `kubectl logs -n ethereum -l app.kubernetes.io/name=reth`."
+
+          # Reth peer isolation.
+          - alert: RethLowPeerCount
+            expr: |
+              reth_network_peers_total{namespace="ethereum"} < 3
+            for: 15m
+            labels:
+              severity: warning
+              category: blockchain
+            annotations:
+              summary: "Reth has only {{ $value }} peer(s)"
+              description: "Reth should maintain 25-50 peers. Low count risks sync stall. Check discovery and firewall: `kubectl logs -n ethereum -l app.kubernetes.io/name=reth | grep -i peer`."
+
+          # Lighthouse (Ethereum consensus layer) not synced.
+          # lighthouse_sync_eth2_synced is 1 when synced, 0 otherwise.
+          - alert: LighthouseNotSynced
+            expr: |
+              lighthouse_sync_eth2_synced{namespace="ethereum"} == 0
+            for: 30m
+            labels:
+              severity: warning
+              category: blockchain
+            annotations:
+              summary: "Lighthouse beacon node reports not synced"
+              description: "lighthouse_sync_eth2_synced has been 0 for >30 min. The consensus layer may be catching up after a restart, or the execution layer (Reth) may be unavailable. Check `kubectl logs -n ethereum -l app.kubernetes.io/name=lighthouse`."
+
+          # Lighthouse peer isolation.
+          - alert: LighthouseLowPeerCount
+            expr: |
+              lighthouse_libp2p_peers{namespace="ethereum"} < 10
+            for: 15m
+            labels:
+              severity: warning
+              category: blockchain
+            annotations:
+              summary: "Lighthouse has only {{ $value }} libp2p peer(s)"
+              description: "Lighthouse target is 50+ peers; sustained <10 risks finality lag. Check ENR, port forwarding, and `kubectl logs -n ethereum -l app.kubernetes.io/name=lighthouse | grep -i peer`."
+
+  # ArgoCD application health alerts.
+  #
+  # Requires ServiceMonitor on ArgoCD (enabled in
+  # argocd/argocd/argocd/values/microk8s.yaml). The application
+  # controller emits argocd_app_info with sync_status and
+  # health_status labels per app.
+  #
+  # See docs/infrastructure/alerting.md (Future work) and
+  # docs/operations/improvement-roadmap.md item 7.
+  argocd:
+    groups:
+      - name: argocd.apps
+        rules:
+          - alert: ArgoCDAppOutOfSync
+            expr: |
+              argocd_app_info{sync_status!="Synced"} == 1
+            for: 15m
+            labels:
+              severity: warning
+              category: gitops
+            annotations:
+              summary: "ArgoCD app {{ $labels.name }} out of sync for >15m"
+              description: "Application {{ $labels.name }} in project {{ $labels.project }} has sync_status={{ $labels.sync_status }}. Check the ArgoCD UI or run `argocd app get {{ $labels.name }}`."
+              runbook: "docs/infrastructure/alerting.md"
+          - alert: ArgoCDAppUnhealthy
+            expr: |
+              argocd_app_info{health_status!="Healthy", health_status!="Progressing"} == 1
+            for: 15m
+            labels:
+              severity: warning
+              category: gitops
+            annotations:
+              summary: "ArgoCD app {{ $labels.name }} unhealthy for >15m"
+              description: "Application {{ $labels.name }} has health_status={{ $labels.health_status }}. Investigate degraded resources: `argocd app get {{ $labels.name }} --show-operation`."
+              runbook: "docs/infrastructure/alerting.md"
+          # #1060 item 1. ArgoCDAppOutOfSync already matches Unknown (it is
+          # `!= Synced`), but at 15 min it sits in a channel with ~90 standing
+          # warnings and reads as "needs a sync". Unknown is a different
+          # failure: ArgoCD cannot even compare — chart registry gone (403 on
+          # the moved openclaw-operator chart, 2026-10-12), repo unreachable,
+          # invalid spec. Separate name so it is searchable and filterable.
+          # argocd_app_condition does not exist on this ArgoCD build, so the
+          # ComparisonError/InvalidSpecError variant from the issue is not
+          # possible; sync_status="Unknown" is what those conditions produce.
+          - alert: ArgoCDAppSyncUnknown
+            expr: |
+              argocd_app_info{sync_status="Unknown"} == 1
+            for: 30m
+            labels:
+              severity: warning
+              category: gitops
+            annotations:
+              summary: "ArgoCD cannot compare app {{ $labels.name }} (sync_status=Unknown for >30m)"
+              description: "Not out of sync — ArgoCD cannot fetch or render the source at all: chart repo moved/403, git unreachable, or an invalid spec. `argocd app get {{ $labels.name }}` shows the ComparisonError; `kubectl get application -n argocd {{ $labels.name }} -o jsonpath='{.status.conditions}'` has the message. The openclaw-operator app sat this way for an unknown period before 2026-10-12."
+              runbook: "docs/operations/incident-2026-10-12-openclaw-operator-bump-outage.md"
+          # #1082. On 2026-10-12 the applicationset-controller hung for an
+          # unknown period: new app.yaml files produced no Application and chart
+          # bumps were ignored, while every generated Application kept syncing
+          # and looked healthy. A healthy controller reconciles each
+          # ApplicationSet about every 3 min (requeueAfter=3m0s; ~5 per 15 min
+          # measured 2026-11-12), so a flat per-ApplicationSet count is the
+          # hang. absent() covers a dead or unscraped controller.
+          - alert: ArgoApplicationSetControllerStalled
+            expr: |
+              sum by (name) (increase(argocd_appset_reconcile_count{job="argo-cd-argocd-applicationset-controller-metrics"}[15m])) == 0
+              or
+              label_replace(absent(argocd_appset_reconcile_count{job="argo-cd-argocd-applicationset-controller-metrics"}), "name", "<all>", "", "")
+            for: 15m
+            labels:
+              severity: critical
+              category: gitops
+            annotations:
+              summary: "ApplicationSet {{ $labels.name }} not reconciled for 30 min: new app.yaml files and chart bumps are being ignored"
+              description: "The applicationset-controller has not reconciled {{ $labels.name }} in 30 min (normal: every 3 min). Existing Applications keep syncing, so nothing else looks wrong. Check `kubectl -n argocd logs deploy/argo-cd-argocd-applicationset-controller --since=10m | grep -c 'end reconcile'` (0 = hung), then delete the controller pod by name. Do not annotate or patch the ApplicationSet without owner approval. name=<all> means no series at all: the controller is down or not scraped."
+              runbook: "docs/infrastructure/argocd.md#runbook-a-new-or-edited-appyaml-produces-no-application-1082"
+          # KNOWN BLIND SPOT, deliberately not alerted (yet): ArgoCDAppUnhealthy
+          # excludes Progressing, so an app that never finishes progressing looks
+          # exactly like a healthy one. hermes-agent spent 2026-08-27 that way —
+          # argocd_app_info reported health="Progressing" for 24 consecutive 30m
+          # samples (~12h) while its only replica sat in Init:CrashLoopBackOff,
+          # and no gitops alert fired for a fully-down workload.
+          #
+          # A naive `argocd_app_info{health_status="Progressing"} == 1` for 1h was
+          # written and then removed, because it is born firing: measured over the
+          # same 12h window, `bitcoin-knots` was Progressing in 24/24 samples (it
+          # is scaled to zero on purpose). An alert that fires permanently from
+          # day one trains the channel to be ignored, which is the failure mode
+          # this incident was about. Needs a signal that separates "stuck" from
+          # "intentionally parked" — scaled-to-zero apps first.
+          # The precise replacement that DID land is PodInitCrashLoopBackOff in
+          # the infra.pods group, which catches this class in 10 minutes.
+          # docs/operations/incident-2026-08-27-hermes-ca-bundle-crashloop.md
+
+  # CloudNativePG alerts.
+  #
+  # HISTORY WORTH KNOWING: every rule in this group was DEAD from the day it was
+  # written until 2026-08-15. The comment below used to claim Prometheus discovers
+  # CNPG's PodMonitors automatically because `podMonitorSelector: {}` — it does
+  # not: this Prometheus selects `podMonitorSelector: {matchLabels: {release:
+  # prometheus}}` (see prometheusSpec in this file), CNPG cannot label the
+  # PodMonitor it generates, and so no CNPG metric was ever collected. The rules
+  # evaluated against nothing and stayed silent while onecli-psql failed every WAL
+  # archive attempt for hours and buzz-psql and home-assistant-psql sat with no
+  # base backup at all. Labelled PodMonitors were added per namespace in #872,
+  # with the Calico ingress rules they needed in #867/#876/#879.
+  #
+  # Metrics reference: https://cloudnative-pg.io/documentation/current/monitoring/
+  cnpg:
+    groups:
+      - name: cnpg.health
+        rules:
+          # WAL archiving STUCK, not merely retrying. The previous form of this
+          # alert — increase(cnpg_pg_stat_archiver_failed_count[1h]) > 0 — fires on
+          # any single retry, and retries are normal against an object store: on
+          # the day this was written buzz-psql was retrying intermittently while
+          # still archiving successfully. Comparing the two timestamps instead
+          # means the alert fires only when nothing has succeeded SINCE the last
+          # failure, which is the actionable state.
+          #
+          # 2026-08-16: those "normal" retries turned out to have a specific cause,
+          # now alerted on directly by minio.health below — MinIO drops its only
+          # drive whenever the NFS backing store stalls past 30s, 84 times in 24h,
+          # which is why failures appear in the same minute across unrelated
+          # clusters. Keeping this rule timestamp-based is still right: the archive
+          # succeeds on retry once the drive returns, so a count-based rule would be
+          # permanent noise pointing at the wrong layer.
+          - alert: CNPGWALArchivingStuck
+            expr: |
+              cnpg_pg_stat_archiver_last_failed_time > cnpg_pg_stat_archiver_last_archived_time
+            for: 15m
+            labels:
+              severity: critical
+              category: data-integrity
+            annotations:
+              summary: "CNPG cluster {{ $labels.cluster }}: WAL archiving stuck"
+              description: "No WAL segment has archived since the last failure, for >15m. Point-in-time recovery is frozen at the last good segment. This is how onecli-psql failed silently for hours on 2026-08-14 (MinIO ingress policy dropped :9000). Check `kubectl cnpg status {{ $labels.cluster }} -n {{ $labels.namespace }}` and the destination bucket's network path."
+
+          # NO recovery point at all. This is the defect that hit buzz-psql and
+          # home-assistant-psql: barmanObjectStore configures WAL archiving only,
+          # and with no Backup/ScheduledBackup object CNPG never takes a base
+          # backup — so the cluster reports Healthy, archiving looks green, and
+          # there is nothing to restore onto. A cluster in that state reports 0 or
+          # -1 here.
+          - alert: CNPGNoRecoveryPoint
+            expr: |
+              cnpg_collector_first_recoverability_point <= 0
+            for: 1h
+            labels:
+              severity: critical
+              category: data-integrity
+            annotations:
+              summary: "CNPG cluster {{ $labels.cluster }} has NO restorable backup"
+              description: "first_recoverability_point is unset: there is no base backup anywhere, so archived WAL is unrestorable ballast. Check that a ScheduledBackup exists for this cluster (`kubectl -n {{ $labels.namespace }} get scheduledbackup`) and run one now with a Backup object."
+
+          # Base backup gone stale. Every CNPG ScheduledBackup in this estate is
+          # daily, so 36h means at least one run was missed or is failing.
+          #
+          # CRITICAL, not warning, since 2026-10-13. This rule worked — it fired
+          # for all six clusters on most days from 10-03 onward and Alertmanager
+          # delivered every one of them to Discord (747 notifications in 7 days,
+          # zero failures). It changed nothing because `severity: warning` is
+          # Discord-only and this cluster stands at ~92 firing warnings at any
+          # moment (34 KubeJobFailed, 25 BackupCronJobFailed, ...), so one more
+          # red line is invisible. "The estate has no fresh backup" is not a
+          # warning-class fact; critical also puts it in email, which is not
+          # saturated. If this starts flapping, fix the backup, do not demote it.
+          # docs/operations/incident-2026-10-13-cnpg-backups-minio-convoy.md
+          - alert: CNPGBackupStale
+            expr: |
+              time() - cnpg_collector_last_available_backup_timestamp > 129600
+            for: 30m
+            labels:
+              severity: critical
+              category: data-integrity
+            annotations:
+              summary: "CNPG cluster {{ $labels.cluster }}: newest backup is {{ $value | humanizeDuration }} old"
+              description: "Backups are daily, so >36h means a scheduled run was missed or is failing. Check `kubectl -n {{ $labels.namespace }} get backup --sort-by=.metadata.creationTimestamp | tail`."
+
+          # A base backup that FAILS is a different fact from one that is stale,
+          # and it is the leading indicator: the newest failure is more recent
+          # than the newest success. CNPGBackupStale only notices 36h later, and
+          # only if every attempt in that window failed — a cluster that fails
+          # six nights out of seven never trips it, which is exactly how
+          # n8n-psql ran at a 30% success rate from 2026-09-23 unnoticed.
+          #
+          # 3h, not 30m: a base backup legitimately takes a while, and CNPG
+          # updates last_failed before the operator's retry can succeed.
+          - alert: CNPGBackupFailing
+            expr: |
+              cnpg_collector_last_failed_backup_timestamp
+                > cnpg_collector_last_available_backup_timestamp
+            for: 3h
+            labels:
+              severity: warning
+              category: data-integrity
+            annotations:
+              summary: "CNPG cluster {{ $labels.cluster }}: last backup attempt failed"
+              description: "The newest failed backup is more recent than the newest successful one, for >3h. The data may already be in the object store — barman's post-upload listing (backup-show/backup-list/backup-delete) is what usually fails here, and it fails the whole Backup object. Check `kubectl -n {{ $labels.namespace }} get backup --sort-by=.metadata.creationTimestamp | tail` and the instance log for `barman-cloud-backup-list exception`."
+
+          # Recovery window older than the retention policy. Every cluster keeps
+          # 30d, so after a refresh the window should sit at ~30-31d. Two faults
+          # make it grow and nothing else notices either:
+          # - retention not enforced at all (2026-08-17: barman-cloud-backup-
+          #   delete failed on every run, 1.2 TB piled up);
+          # - FAILED backup markers. barman's retention only considers DONE
+          #   backups, so a failed backup's backup.info is never removed, and
+          #   CNPG counts it: n8n-psql reported a June recovery point while its
+          #   oldest restorable backup was 2026-10-07.
+          # 26h so CNPG's next nightly backup can refresh the value after a
+          # cleanup before this fires.
+          # docs/operations/incident-2026-11-06-cnpg-failed-backup-markers.md
+          - alert: CNPGRecoveryWindowBeyondRetention
+            expr: |
+              time() - cnpg_collector_first_recoverability_point > 35 * 86400
+              and cnpg_collector_first_recoverability_point > 0
+            for: 26h
+            labels:
+              severity: warning
+              category: data-integrity
+            annotations:
+              summary: "CNPG cluster {{ $labels.cluster }}: recovery window is {{ $value | humanizeDuration }}, retention is 30d"
+              description: "first_recoverability_point is older than the 30d retention allows. Either retention is not deleting anything (barman-cloud-backup-delete errors in the instance log; check that old base/ prefixes really disappear), or a FAILED backup marker is pinning the reported window (base/<id>/ holding only a backup.info with status=FAILED). The runbook is in the incident doc."
+              runbook: "https://github.com/example/homelab/blob/main/docs/operations/incident-2026-11-06-cnpg-failed-backup-markers.md#runbook"
+
+          # Cluster not ready. The previous expression hardcoded
+          # cluster=~"langfuse-psql|n8n-psql|psql", which silently excluded
+          # buzz-psql, onecli-psql and home-assistant-psql — three of the six
+          # clusters, including the one holding every credential the agent uses.
+          # Alerting per series instead needs no list and cannot drift, at the
+          # cost of not detecting a cluster whose metrics vanish entirely; the
+          # scrape-target alert below covers that case.
+          - alert: CNPGClusterDown
+            expr: |
+              cnpg_collector_up == 0
+            for: 10m
+            labels:
+              severity: critical
+              category: uptime
+            annotations:
+              summary: "CNPG cluster {{ $labels.cluster }} appears down"
+              description: "The CNPG collector reports not-up for >10 min. The PostgreSQL pod may have crashed or been evicted. Check `kubectl get pods -n {{ $labels.namespace }} -l cnpg.io/cluster={{ $labels.cluster }}`."
+
+          # The scrape itself disappearing is its own failure, and is exactly what
+          # nobody noticed for months: a PodMonitor that selects nothing, or a
+          # Calico policy that drops :9187, leaves every rule above evaluating
+          # against an empty vector — silent, not alarming.
+          #
+          # `.*psql-scrape`, not `.*-psql-scrape`: media's cluster is named
+          # `psql`, so its job is `media/psql-scrape` and the hyphenated regex
+          # left the largest cluster (six *arr databases) out of this rule
+          # until 2026-11-02 (#1255).
+          - alert: CNPGExporterTargetMissing
+            expr: |
+              up{job=~".*psql-scrape"} == 0 or absent(up{job=~".*psql-scrape"})
+            for: 15m
+            labels:
+              severity: warning
+              category: monitoring
+            annotations:
+              summary: "CNPG exporter target down or absent ({{ $labels.job }})"
+              description: "A CNPG :9187 scrape target is failing or has vanished, which blinds every CNPG data-integrity alert. Check the PodMonitor's `release: prometheus` label and the namespace's Calico ingress rule for :9187 — both have caused this before (#872, #876, #879)."
+
+          # The database is up but the application that owns it is not
+          # connected. Every rule above watches the cluster; none watches its
+          # client. Home Assistant's recorder failed to authenticate to
+          # home-assistant-psql from 2026-10-10 to 10-23 — 13 days of history,
+          # logbook and energy data lost — while the cluster, its backups and
+          # the HA pod all reported healthy. `cnpg_backends_total` had no
+          # `homeassistant` row the whole time; nothing read it.
+          # docs/operations/incident-2026-10-23-home-assistant-recorder-dead-13-days.md
+          #
+          # A static list on purpose: absent() is the only way to alert on a
+          # series that is gone, and a rule that learns the expected set from
+          # history forgets a dead client after its lookback. The list holds
+          # only (database, user) pairs that were connected continuously for
+          # 7 days on 2026-11-02 (longest gap ≤ 15 min, 1-min resolution).
+          # Left out because they connect on demand and are absent for most
+          # of every hour or day: bazarr, seerr, and the *arr `-log`/`-cache`
+          # databases. Add a pair only after the same check.
+          #
+          # `and on (namespace) cnpg_collector_up == 1`: fire only while the
+          # exporter is scraped and reports the database up, so a database or
+          # scrape outage stays CNPGClusterDown / CNPGExporterTargetMissing and
+          # this rule means "the client side is broken". 30m: the longest
+          # legitimate gap in the 10-day replay was 15 min (operator/instance
+          # restarts on 10-23, 10-24, 10-28); the one run longer than that was
+          # n8n, 4 h 20 min on 10-23 18:23–22:43 during the watch-cache freeze,
+          # while kube-state-metrics still reported its pod Ready — a real
+          # outage this rule would have reported.
+          - alert: CNPGApplicationNotConnected
+            expr: |
+              (
+                  absent(cnpg_backends_total{namespace="home-assistant", datname="homeassistant", usename="homeassistant"})
+                or absent(cnpg_backends_total{namespace="buzz", datname="buzz", usename="buzz"})
+                or absent(cnpg_backends_total{namespace="onecli", datname="onecli", usename="onecli"})
+                or absent(cnpg_backends_total{namespace="ai", datname="langfuse", usename="langfuse"})
+                or absent(cnpg_backends_total{namespace="tools", datname="n8n", usename="n8n"})
+                or absent(cnpg_backends_total{namespace="media", datname="radarr-main", usename="radarr"})
+                or absent(cnpg_backends_total{namespace="media", datname="sonarr-main", usename="sonarr"})
+                or absent(cnpg_backends_total{namespace="media", datname="prowlarr-main", usename="prowlarr"})
+                or absent(cnpg_backends_total{namespace="media", datname="readarr-main", usename="readarr"})
+              )
+              and on (namespace) (max by (namespace) (cnpg_collector_up) == 1)
+            for: 30m
+            labels:
+              severity: critical
+              category: user-impact
+            annotations:
+              summary: "{{ $labels.namespace }}: user {{ $labels.usename }} has no connection to database {{ $labels.datname }}"
+              description: "The CNPG cluster in {{ $labels.namespace }} is up and scraped, but its application has held no session on its database for >30 min. The app is down, or running without its database (HA keeps running with the recorder dead — no history, logbook or energy). Check the app's pod and its log for auth/connection errors (`password authentication failed`, `fe_sendauth`, `Setup failed for 'recorder'`), and the Secret its connection string comes from."
+              runbook: "docs/operations/incident-2026-10-23-home-assistant-recorder-dead-13-days.md"
+
+          # Long-running transactions: cnpg_pg_stat_activity_max_tx_duration_seconds
+          # warns on transactions held open too long (lock contention, leaked connections).
+          - alert: CNPGLongRunningTransaction
+            expr: |
+              cnpg_pg_stat_activity_max_tx_duration_seconds > 600
+            for: 10m
+            labels:
+              severity: warning
+              category: performance
+            annotations:
+              summary: "CNPG cluster {{ $labels.cluster }}: transaction open for {{ $value | humanizeDuration }}"
+              description: "A transaction has been open for >10 minutes. This may cause lock contention or WAL bloat. Investigate with `SELECT * FROM pg_stat_activity WHERE state = 'active' ORDER BY xact_start;`"
+
+  # MinIO alerts.
+  #
+  # MinIO was scraped by nothing until 2026-08-16 — no ServiceMonitor existed and
+  # Prometheus held zero `minio_*` series — while every CNPG cluster in the estate
+  # archived WAL and stored base backups in it. The ServiceMonitor lives at
+  # argocd/minio/minio/resources/servicemonitor.yaml; metrics need no credentials
+  # because the deployment sets MINIO_PROMETHEUS_AUTH_TYPE=public, and :9000 was
+  # already admitted from this namespace by `minio-allow`.
+  #
+  # What the blindness hid: MinIO takes its ONLY drive offline whenever a write+read
+  # probe exceeds a fixed 30s, and it did that 84 times in 24h (measured
+  # 2026-08-16) because /export is a 500Gi PVC on the `nfs` StorageClass. Single
+  # node, single drive, so an offline drive means no quorum and every S3 call fails.
+  # That is the source of the intermittent CNPG archive failures whose timestamps
+  # cluster in the same minute across unrelated clusters. Migrating MinIO off NFS is
+  # the real fix and is a data move, not a config change.
+  minio:
+    groups:
+      - name: minio.health
+        rules:
+          # The drive is offline RIGHT NOW. On a single-drive deployment this is a
+          # total object-store outage, not a degraded state: reads and writes both
+          # fail with "0 drives provided".
+          #
+          # `for: 2m` is deliberate and measured. The 84 offline events in 24h all
+          # self-healed — the log shows 84 "taking drive offline" and 84
+          # "Read/Write/Delete successful, bringing drive online" — and recovery is
+          # re-checked every 5s (three sequential good ops required), so most windows
+          # are tens of seconds. Alerting on those would page for something that
+          # fixes itself before anyone reads it. Two minutes offline means the stall
+          # is not clearing, which is the actionable state: backups, Velero and the
+          # media rclone jobs are all failing and will keep failing.
+          - alert: MinioDriveOffline
+            expr: |
+              minio_cluster_drive_offline_total > 0
+            for: 2m
+            labels:
+              severity: critical
+              category: data-integrity
+            annotations:
+              summary: "MinIO has {{ $value }} drive(s) offline"
+              description: "This deployment has exactly one drive, so an offline drive is a full object-store outage: every S3 call returns an error and all CNPG WAL archiving and base backups fail for the duration. Usually the NFS backing store stalling past MinIO's 30s write+read health check. Check `kubectl -n minio logs deploy/minio | grep 'taking drive'` and the NFS server at 192.0.2.4."
+
+          # Degradation getting materially worse than the known-bad baseline.
+          #
+          # THRESHOLD IS BASELINE-RELATIVE, and the baseline is awful: measured
+          # 2026-08-16 over 46h of uptime, /export logged 1573 timeouts, 1987 I/O
+          # errors and 3560 availability errors — about 34 timeouts/hour, i.e. ~17 in
+          # any 30m window. A naive `> 3` would therefore fire permanently and become
+          # wallpaper, which is precisely the failure mode that let CNPGClusterDown
+          # sit firing for ten weeks (#832). 60 per 30m is ~3.5x baseline: not
+          # "NFS is slow again", but "materially worse than the thing we already know
+          # is broken".
+          #
+          # WHEN MINIO MOVES OFF NFS, DROP THIS TO A SMALL NUMBER. On local storage
+          # any sustained timeout is a real fault and the baseline should be zero.
+          - alert: MinioDriveTimeouts
+            expr: |
+              increase(minio_node_drive_errors_timeout[30m]) > 60
+            for: 10m
+            labels:
+              severity: warning
+              category: data-integrity
+            annotations:
+              summary: "MinIO drive timeouts: {{ $value | printf \"%.0f\" }} in 30m"
+              description: "The backing store is timing out under load. Each timeout is a failed S3 operation for whichever client hit it — CNPG archiving, Velero, or the rclone media backups. Sustained timeouts precede MinioDriveOffline. Correlate with minio_node_drive_latency_us and the NFS client's WRITE queue time in /proc/self/mountstats on the node."
+
+          # Meta-alert, same lesson as CNPGExporterTargetMissing: a monitoring gap
+          # must alarm rather than go quiet. Without this, losing the scrape returns
+          # MinIO to the unmonitored state it sat in for months.
+          - alert: MinioExporterTargetMissing
+            expr: |
+              up{job="minio"} == 0 or absent(up{job="minio"})
+            for: 15m
+            labels:
+              severity: warning
+              category: monitoring
+            annotations:
+              summary: "MinIO scrape target down or absent"
+              description: "MinIO metrics are not being collected, which blinds every alert in this group and hides object-store outages that break all backups. Check the ServiceMonitor's `release: prometheus` label and that `minio-allow` still admits :9000 from observability."
+
+  # Loki ruler health — the meta-alerts for log-based alerting.
+  #
+  # Loki's ruler evaluates the LogQL alert rules in
+  # argocd/observability/loki/resources/ and pushes firing alerts to this same
+  # Alertmanager. That path is invisible to Prometheus: if the ruler loads no
+  # rules, or cannot reach Alertmanager, every log alert simply never arrives
+  # and NOTHING says so. Same defect class as the CNPG PodMonitors that were
+  # never selected and the retention policy that never deleted — "it is
+  # configured" versus "it works".
+  #
+  # Metric source: the loki ServiceMonitor (monitoring.serviceMonitor.enabled
+  # in the loki chart values), job="observability/loki".
+  #
+  # THE METRIC PREFIX IS `loki_prometheus_*`, NOT `cortex_prometheus_*`.
+  # Loki vendors Prometheus's rule manager but renames its metrics; the
+  # upstream/Mimir/Cortex docs everyone reaches for say `cortex_`, and those
+  # series do not exist here. Verified against loki-0's own /metrics on 3.5.5.
+  # Getting this wrong is silent in the worst way: `absent()` on a
+  # never-existent series fires forever and becomes wallpaper, while the two
+  # `increase()` alerts never fire at all — i.e. the meta-alerts meant to catch
+  # a dead alerting path would themselves be dead. Confirm before editing:
+  #   kubectl -n observability exec loki-0 -c loki -- \
+  #     wget -qO- http://localhost:3100/metrics | grep -E '^loki_prometheus_'
+  #
+  # The ruler emits the rule-group family only once it has a group loaded,
+  # which is exactly what makes absent() the right detector for the first alert.
+  lokiruler:
+    groups:
+      - name: loki.ruler
+        rules:
+          # The ruler is loading no rule groups at all.
+          #
+          # absent() is deliberate rather than `== 0`: the series does not exist
+          # when zero groups are loaded, so a comparison would evaluate against
+          # an empty vector and never fire — the precise trap that kept
+          # cnpg.health silent for ten weeks. Fires if the rule ConfigMap is
+          # deleted or unlabelled, if the sidecar dies, or if the sidecar folder
+          # and the ruler's tenant directory drift apart again.
+          #
+          # 30m because a loki-0 roll plus sidecar resync is minutes, not
+          # seconds, and this must not flap on every chart bump.
+          - alert: LokiRulerNoRulesLoaded
+            expr: |
+              absent(loki_prometheus_rule_group_rules{job="observability/loki"})
+            for: 30m
+            labels:
+              severity: warning
+              category: monitoring-integrity
+            annotations:
+              summary: "Loki ruler has no rule groups loaded — every log alert is dead"
+              description: "Loki is evaluating zero LogQL alert rules, so nothing in argocd/observability/loki/resources/ can fire. Check `kubectl -n observability exec loki-0 -c loki -- wget -qO- localhost:3100/loki/api/v1/rules` (expect the groups, not `{}`), that the ConfigMap still carries the `loki_rule` label, and that files are landing in /rules/fake — NOT /rules."
+              runbook: "docs/infrastructure/loki.md"
+
+          # Rules load but fail to evaluate — e.g. a LogQL parse error after an
+          # edit, or queries timing out against the store. The rule is present
+          # and looks healthy in git; it just never produces a result.
+          - alert: LokiRulerEvaluationFailing
+            expr: |
+              increase(loki_prometheus_rule_evaluation_failures_total{job="observability/loki"}[15m]) > 0
+            for: 5m
+            labels:
+              severity: warning
+              category: monitoring-integrity
+            annotations:
+              summary: "Loki ruler failed {{ $value }} rule evaluation(s) in 15m"
+              description: "A LogQL alert rule is erroring rather than evaluating, so its alert cannot fire. Check `kubectl -n observability logs loki-0 -c loki | grep -i ruler`."
+              runbook: "docs/infrastructure/loki.md"
+
+          # The ruler evaluates fine but cannot deliver to Alertmanager. This is
+          # the one that would otherwise be completely invisible: the alert
+          # fires inside Loki, the notification is dropped, and the Alertmanager
+          # UI stays empty exactly as if nothing were wrong.
+          - alert: LokiRulerNotificationsFailing
+            expr: |
+              increase(loki_prometheus_notifications_errors_total{job="observability/loki"}[15m]) > 0
+            for: 5m
+            labels:
+              severity: warning
+              category: monitoring-integrity
+            annotations:
+              summary: "Loki ruler cannot deliver alerts to Alertmanager"
+              description: "{{ $value }} notification error(s) in 15m — log alerts are firing inside Loki and never reaching Alertmanager. Verify `loki.rulerConfig.alertmanager_url` and that loki-0 can still reach prometheus-kube-prometheus-alertmanager:9093 (an observability GlobalNetworkPolicy change is the usual cause)."
+              runbook: "docs/infrastructure/alerting.md"
+
+          # Delivery is broken BEFORE anything tries to use it.
+          #
+          # LokiRulerNotificationsFailing above is an error counter, so it only
+          # moves once the ruler actually attempts a send — and log alerts are
+          # rare by design. A ruler that has discovered no Alertmanager at all
+          # (bad alertmanager_url, DNS, or a Calico egress change) would sit at
+          # zero errors and zero sends, looking perfectly healthy, right up to
+          # the incident it was supposed to report. This gauge is the
+          # steady-state check that does not need a firing alert to notice.
+          - alert: LokiRulerNoAlertmanager
+            expr: |
+              loki_prometheus_notifications_alertmanagers_discovered{job="observability/loki"} == 0
+            for: 15m
+            labels:
+              severity: warning
+              category: monitoring-integrity
+            annotations:
+              summary: "Loki ruler has discovered no Alertmanager — log alerts cannot be delivered"
+              description: "The ruler resolved zero Alertmanager endpoints, so any log alert that fires is dropped silently. Expect exactly 1. Check `loki.rulerConfig.alertmanager_url` in the loki chart values and that loki-0 can reach prometheus-kube-prometheus-alertmanager:9093."
+              runbook: "docs/infrastructure/alerting.md"
+
+  # Agentic-loop alerts (issue #79, Phase 4).
+  #
+  # Source metrics come from the agent-loop-probe CronJob at
+  # argocd/observability/agent-loop-probe/, which queries the GitHub
+  # REST API every 15 minutes and pushes derived signals to
+  # Pushgateway under job=agent_loop_probe. Prometheus scrapes the
+  # Pushgateway Service via the prometheus-pushgateway chart's
+  # ServiceMonitor; honor_labels=true preserves the pushed
+  # job/instance grouping.
+  #
+  # Why a probe instead of an exporter:
+  #   promhippie/github-exporter (still deployed at
+  #   argocd/observability/github-exporter/, kept for repo-level
+  #   `github_repo_*` dashboard metrics) emits zero `github_workflow_run_*`
+  #   samples in practice and exposes no per-PR timestamps, so the
+  #   alerts below cannot be expressed against it. The probe builds
+  #   exactly the three series these alerts need — see
+  #   docs/operations/agentic-loop.md (Observability section).
+  #
+  # Metrics consumed:
+  #   agent_loop_workflow_failures_6h{workflow="agent-pr-validation"}
+  #     — pushed gauge, count of failed agent-pr-validation runs on
+  #       feat/agent-* branches in the last 6h.
+  #   agent_loop_oldest_unreviewed_agent_pr_age_seconds{author="…"}
+  #     — pushed gauge, age in seconds of oldest open PR by the
+  #       proposer bot with zero reviews. Always pushed (0 when no
+  #       qualifying PR exists), so the alert never fires on stale
+  #       residual values.
+  #   agent_loop_main_direct_push_timestamp_seconds{activity_type,actor,after}
+  #     — pushed gauge, one series per push/force_push to main in the
+  #       last 24h that was not a PR merge (GitHub activity API, #1300).
+  #   agent_loop_main_push_check_up
+  #     — pushed gauge, 0 when the activity API call failed (e.g. the
+  #       PAT lacks contents:read).
+  infra:
+    groups:
+      - name: infra.node
+        rules:
+          - alert: NodeDiskPressure
+            expr: |
+              (
+                node_filesystem_avail_bytes{mountpoint="/",fstype!="tmpfs"}
+                / node_filesystem_size_bytes{mountpoint="/",fstype!="tmpfs"}
+              ) * 100 < 15
+            for: 10m
+            labels:
+              severity: critical
+              category: infrastructure
+            annotations:
+              summary: "Node {{ $labels.instance }} root disk >85% full ({{ printf \"%.1f\" $value }}% free)"
+              description: "Less than 15% disk space remaining on the root filesystem. Check large consumers with `du -sh /var/lib/*` and consider pruning container images (`crictl rmi --prune`) or old logs."
+          - alert: PVCUsageHigh
+            expr: |
+              (
+                kubelet_volume_stats_used_bytes
+                / kubelet_volume_stats_capacity_bytes
+              ) * 100 > 95
+            for: 15m
+            labels:
+              severity: warning
+              category: infrastructure
+            annotations:
+              summary: "PVC {{ $labels.namespace }}/{{ $labels.persistentvolumeclaim }} >95% full ({{ printf \"%.1f\" $value }}%)"
+              description: "Persistent volume claim is nearing capacity. Expand the PVC (`kubectl edit pvc`) or clean up data in the volume."
+          # IO saturation rules (issue #78 track 9).
+          #
+          # The stock kube-prometheus-stack NodeDiskSaturation threshold of 10
+          # is routinely exceeded by dm-4 (ubuntu-lv: the root LV carrying
+          # Prometheus TSDB, CNPG WAL, hostpath workloads, and blockchain
+          # chaindata) under normal load (observed ~15–20 baseline).
+          # Firing at threshold=10 produces a constant false-positive.
+          #
+          # Two rules: one for dm-4 with a raised threshold (>50 for 30m =
+          # genuine I/O crisis), one for every other device at the standard 10.
+          #
+          # VERIFY BEFORE MERGING: confirm dm-4 is the root LV:
+          #   ssh node1 'lsblk; sudo lvs -o lv_name,vg_name,lv_dm_path,segtype'
+          # Expected output: ubuntu-lv in ubuntu-vg mapped to dm-4.
+          - alert: NodeRootLVIOSaturation
+            expr: |
+              rate(node_disk_io_time_weighted_seconds_total{job="node-exporter",device="dm-4"}[5m]) > 50
+            for: 30m
+            labels:
+              severity: warning
+              category: capacity
+            annotations:
+              summary: "Sustained extreme IO saturation on root LV ({{ $labels.device }})"
+              description: "node_disk_io_time_weighted_seconds_total for dm-4 (ubuntu-lv root LV) has been >50 for 30m. Normal baseline is ~15-20; >50 indicates a workload is hammering the disk beyond normal write-back. Check `iotop -bn1 -o` and consider migrating the heaviest writer off the root LV."
+              runbook: "docs/infrastructure/openebs.md"
+          - alert: NodeDiskIOSaturation
+            expr: |
+              rate(node_disk_io_time_weighted_seconds_total{job="node-exporter",device!="dm-4"}[5m]) > 10
+            for: 30m
+            labels:
+              severity: warning
+              category: capacity
+            annotations:
+              summary: "Sustained IO saturation on {{ $labels.device }}"
+              description: "node_disk_io_time_weighted_seconds_total for {{ $labels.device }} has been >10 for 30m. Check `iotop -bn1 -o` and identify which workload is generating heavy I/O."
+              runbook: "docs/infrastructure/openebs.md"
+          # Host WiFi uplinks that pods depend on via Multus ipvlan. wlp6s0
+          # (MT7922, SSID "home") carries home-assistant's eth1 and is the
+          # only path to the HomeKit bridge, Lutron, and every 203.0.113.x
+          # device; wlx000000000000 (USB RTL8821AU, Guest) carries the Tuya
+          # roof motor. On 2026-10-07 the MT7922 firmware hung and wlp6s0 sat
+          # at no-carrier for 12h with nothing watching it.
+          # docs/operations/incident-2026-10-07-wifi-nic-firmware-hang.md
+          - alert: NodeWifiUplinkDown
+            expr: |
+              node_network_carrier{job="node-exporter",device=~"wlp6s0|wlx000000000000"} == 0
+            for: 10m
+            labels:
+              severity: critical
+              category: infrastructure
+            annotations:
+              summary: "WiFi uplink {{ $labels.device }} on {{ $labels.instance }} has no carrier"
+              description: "{{ $labels.device }} has reported no-carrier for 10m. Pods attached via Multus ipvlan (home-assistant eth1 → HomeKit/Lutron/203.0.113.x on wlp6s0; Tuya roof motor on wlx000000000000) are unreachable on that segment. Check `journalctl -k | grep -E 'mt7921e|wlp6s0'` for `chip reset failed`; a hung MT7922 firmware cannot be recovered with modprobe (unload deadlocks) — reboot the node."
+              runbook: "docs/operations/incident-2026-10-07-wifi-nic-firmware-hang.md"
+          # The SP5100 TCO hardware watchdog is the backstop for a hang in a
+          # *running* boot (the 2026-04-23 PCIe-freeze class): without it the
+          # node waits for a human. It would not have shortened 2026-10-24 —
+          # the panic did reboot, into a kernel that died before userspace.
+          # It was documented as armed on 2026-08-11 but Ubuntu
+          # deny-lists sp5100_tco and no boot since has loaded it (#1306).
+          # node-exporter >= 1.9 enables the `watchdog` collector by
+          # default; it emits node_watchdog_info{state} per
+          # /sys/class/watchdog/<dev> and nothing at all when the class
+          # is empty, so key on the collector having run and no ACTIVE
+          # device existing (state="active" means systemd's
+          # RuntimeWatchdogSec is petting it). Armed live 2026-10-25
+          # 08:00Z. The initramfs load added then never worked (its init
+          # runs modprobe -qb, which honours the deny-list); since
+          # 2026-11-02 watchdog-module-load.service loads it at boot.
+          - alert: NodeHardwareWatchdogMissing
+            expr: |
+              node_scrape_collector_success{job="node-exporter",collector="watchdog"}
+              unless on (instance)
+              node_watchdog_info{job="node-exporter",state="active"}
+            for: 30m
+            labels:
+              severity: warning
+              category: infrastructure
+            annotations:
+              summary: "No active hardware watchdog on {{ $labels.instance }}"
+              description: "/sys/class/watchdog has no device with state=active, so a hang in a running boot (2026-04-23 PCIe-freeze class) waits for someone to press the power button instead of resetting itself. Check on the host: `wdctl`, `cat /sys/class/watchdog/watchdog0/state` (expect active), `systemctl status watchdog-module-load.service` (expect active (exited), status=0) and `journalctl -b -u watchdog-module-load`. Ubuntu deny-lists sp5100_tco, so /etc/modules-load.d and the initramfs both refuse it; only that unit's plain modprobe loads it."
+              runbook: "https://github.com/example/homelab/blob/main/docs/operations/single-node-resilience.md#alerting-nodehardwarewatchdogmissing"
+          # Node memory budget (#1060, #1064). On 2026-10-12 six OpenClaw
+          # gateways took MemAvailable below 7 GiB on the 62 GiB node (no
+          # swap); kswapd thrash then stalled k8s-dqlite and kubelite
+          # crash-looped six times. MemAvailable is the precondition and gets
+          # 15 min; the PSI stall rate is the thrash itself and gets 10 min.
+          # Baseline after the #1064 work: MemAvailable 10–13 GiB, PSI stall
+          # rate 0 with brief spikes to ~0.24 during velero/kopia runs.
+          - alert: NodeMemoryAvailableLow
+            expr: |
+              node_memory_MemAvailable_bytes{job="node-exporter"} < 6 * 1024^3
+            for: 15m
+            labels:
+              severity: critical
+              category: infrastructure
+            annotations:
+              summary: "Node {{ $labels.instance }} MemAvailable {{ $value | humanize1024 }}B (< 6 GiB) for 15m"
+              description: "Below this the control plane has been lost to kswapd thrash. Find the consumer: `kubectl top pods -A --sort-by=memory | head -20`, then the per-pod anon/file split in #1064's method. Shed the newest large workload first (suspend an OpenClaw instance, scale a scaled-to-zero candidate) before the kubelite restarts start."
+              runbook: "docs/operations/incident-2026-10-12-fleet-memory-control-plane-loop.md"
+          - alert: NodeMemoryPressureStall
+            expr: |
+              rate(node_pressure_memory_stalled_seconds_total{job="node-exporter"}[5m]) > 0.1
+            for: 10m
+            labels:
+              severity: warning
+              category: infrastructure
+            annotations:
+              summary: "Node {{ $labels.instance }} fully stalled on memory {{ $value | humanizePercentage }} of the time"
+              description: "PSI memory 'full' stall rate above 10% for 10m — every task is waiting on reclaim. This is the thrash that precedes dqlite/kubelite failures. Same triage as NodeMemoryAvailableLow."
+              runbook: "docs/operations/incident-2026-10-12-fleet-memory-control-plane-loop.md"
+          # CPU saturation (#2102). On 2026-11-17 a throwaway pod with no CPU
+          # limit held ~21 of 32 cores for an hour; PSI cpu 'some' sat at
+          # 0.27-0.40 from 08:20Z until leases churned and liveness probes
+          # restarted four CNPG primaries at 09:18Z. Over the 7 days before,
+          # that was the only time the rate stayed above 0.15 for 10 min, so
+          # this fires ~50 min ahead of LeaderLeaseChurn/ContainerRestartWave.
+          # Critical: the fix (stop the hog) is quick and must happen before
+          # the restart wave, and the busy warning channel goes unread.
+          - alert: NodeCPUPressureSustained
+            expr: |
+              max by (instance) (rate(node_pressure_cpu_waiting_seconds_total{job="node-exporter"}[5m])) > 0.2
+            for: 10m
+            labels:
+              severity: critical
+              category: infrastructure
+            annotations:
+              summary: "Node {{ $labels.instance }} has runnable tasks waiting on CPU {{ $value | humanizePercentage }} of the time"
+              description: "PSI cpu 'some' above 20% for 10m: the node is CPU-saturated. Left alone this starves kubelite/k8s-dqlite until leases churn and liveness probes restart pods. Find the consumer with `kubectl top pods -A --sort-by=cpu | head` and stop or limit it, starting with ad-hoc pods (kubectl run/debug) that have no CPU limit."
+              runbook: "docs/operations/incident-2026-11-17-loudness-screen-cpu-restart-wave.md"
+          # tailscaled runs on the host and nothing scraped it; on 2026-10-14
+          # the node key expired and the subnet router sat in NeedsLogin for
+          # 7 days, unalerted. scripts/setup-tailscale-metrics.sh writes
+          # tailscale.prom for node-exporter's textfile collector every minute.
+          # docs/operations/incident-2026-10-14-tailscale-node-key-expired.md
+          - alert: TailscaleNotRunning
+            expr: |
+              tailscale_backend_state{job="node-exporter",state!="Running"} == 1
+            for: 10m
+            labels:
+              severity: critical
+              category: infrastructure
+            annotations:
+              summary: "tailscaled on {{ $labels.instance }} is not Running (state={{ $labels.state }})"
+              description: "The subnet router for 192.0.2.0/24 and 198.51.100.0/24 is down: `ssh node1`, kubectl via 198.51.100.3 and every tailnet path into the LAN fail. `tailscale status` on the host says why; `Logged out` with a login URL means the node key expired — open the URL as the tailnet owner. Host access without Tailscale: `kubectl --server https://192.0.2.3:16443 -n kube-system debug node/node1 --profile=sysadmin -- chroot /host tailscale status`."
+              runbook: "docs/infrastructure/tailscale.md#monitoring"
+          - alert: TailscaleKeyExpiringSoon
+            expr: |
+              0 < (tailscale_self_key_expiry_timestamp_seconds{job="node-exporter"} - time()) < 14 * 86400
+            for: 1h
+            labels:
+              severity: warning
+              category: infrastructure
+            annotations:
+              summary: "node1's Tailscale node key expires in {{ $value | humanizeDuration }}"
+              description: "Key expiry was disabled for node1 on 2026-10-21; this firing means it was re-enabled. Disable it again in https://login.tailscale.com/admin/machines → node1 → Disable key expiry, or re-authenticate before it lapses."
+              runbook: "docs/infrastructure/tailscale.md#monitoring"
+          - alert: TailscaleMetricsStale
+            expr: |
+              absent(tailscale_backend_running{job="node-exporter"})
+              or (time() - node_textfile_mtime_seconds{job="node-exporter",file=~".*/tailscale.prom"}) > 600
+            for: 15m
+            labels:
+              severity: warning
+              category: infrastructure
+            annotations:
+              summary: "tailscale.prom textfile metrics missing or older than 10m"
+              description: "TailscaleNotRunning cannot fire without this series. Check `systemctl status tailscale-metrics.timer` on node1 and that node-exporter's --collector.textfile.directory still points at /host/root/var/lib/node_exporter/textfile_collector (under `prometheus-node-exporter.extraArgs`, not `nodeExporter.*`); re-run `sudo ./scripts/setup-tailscale-metrics.sh`."
+              runbook: "docs/infrastructure/tailscale.md#monitoring"
+          # tailscaled's subnet-router MASQUERADE keys on fwmark 0x40000, which
+          # Calico (same bit) zeroes in mangle POSTROUTING first, so forwarded
+          # packets left enp4s0 with their 100.x source and every LAN host other
+          # than node1 was unreachable from the tailnet (tailscale/tailscale#591).
+          # scripts/setup-tailscale-subnet-snat.sh installs an unconditional rule;
+          # the collector above reports whether it is in place.
+          # docs/operations/incident-2026-11-02-tailscale-subnet-snat-calico-fwmark.md
+          - alert: TailscaleSubnetSnatRuleMissing
+            expr: |
+              tailscale_subnet_snat_rule_present{job="node-exporter"} == 0
+            for: 10m
+            labels:
+              severity: critical
+              category: infrastructure
+            annotations:
+              summary: "Tailscale subnet SNAT rule missing on {{ $labels.dev }}"
+              description: "nat POSTROUTING has no `-s 100.64.0.0/10 -o {{ $labels.dev }} -j MASQUERADE` rule. tailscaled's own rule cannot match (Calico clears the fwmark), so tailnet clients cannot reach the NAS, the routers or any LAN host that is not node1 itself; node1's own addresses and MetalLB IPs keep working, which is why this went unnoticed. `systemctl status tailscale-subnet-snat.service` on the host; re-run `sudo ./scripts/setup-tailscale-subnet-snat.sh`."
+              runbook: "docs/infrastructure/tailscale.md#snat-for-forwarded-traffic-calico-fwmark-collision"
+          # The NAS is a standby subnet router for 192.0.2.0/24 (active-passive;
+          # it carries traffic only while node1's tailscaled is down). A dead
+          # standby is invisible until that moment.
+          - alert: TailscaleStandbyRouterOffline
+            expr: |
+              tailscale_peer_router_online{job="node-exporter"} == 0
+            for: 30m
+            labels:
+              severity: warning
+              category: infrastructure
+            annotations:
+              summary: "Standby tailnet subnet router {{ $labels.hostname }} offline (or gone from the netmap) for 30m"
+              description: "The standby route into the LAN is gone: if node1's tailscaled dies, nothing on 192.0.2.0/24 is reachable from the tailnet. On the NAS: `ssh -p 33000 192.0.2.4`, `sudo /var/packages/Tailscale/target/bin/tailscale status` — `Logged out` means the node key expired (it must be disabled in the admin console), `synopkg status Tailscale` says whether the package is running."
+              runbook: "docs/infrastructure/tailscale.md#nas-standby-subnet-router"
+          - alert: TailscaleSubnetRoutePrimaryNotNode1
+            expr: |
+              tailscale_peer_router_primary_route{job="node-exporter"} == 1
+            for: 15m
+            labels:
+              severity: warning
+              category: infrastructure
+            annotations:
+              summary: "{{ $labels.hostname }} is the primary tailnet router for {{ $labels.route }}, not node1"
+              description: "The route is sticky on whoever holds it (measured 2026-11-02; Tailscale's 'oldest wins' does not apply): the NAS takes it when its route is (re)approved or when node1 goes offline, and never hands it back on its own, so all tailnet→LAN traffic — every MetalLB IP included — is going through the NAS's userspace router. If TailscaleNotRunning is not firing, hand it back: on the NAS `sudo /usr/syno/bin/synopkg stop Tailscale && sleep 20 && sudo /usr/syno/bin/synopkg start Tailscale` (~15 s of lost tailnet→LAN connectivity)."
+              runbook: "docs/infrastructure/tailscale.md#nas-standby-subnet-router"
+          # On 2026-10-24 the node did not boot: the default GRUB entry loaded
+          # vmlinuz-6.8.0-147-generic with no initrd line, so btrfs/nvme/lvm2
+          # (all modules) were never available and the kernel panicked 1.5 s in
+          # with "VFS: Unable to mount root fs on unknown-block(0,0)". A DKMS
+          # build failure had aborted /etc/kernel/postinst.d (run-parts
+          # --exit-on-error) 37 days earlier, so initramfs-tools never ran for
+          # that kernel; grub-mkconfig then wrote the entry without an initrd
+          # line and made it the default. Nothing watched any layer of that.
+          # scripts/setup-boot-integrity-metrics.sh writes boot-integrity.prom
+          # every 15m.
+          # docs/operations/incident-2026-10-24-node1-no-initrd-kernel-panic.md
+          - alert: GrubDefaultEntryHasNoInitrd
+            expr: |
+              node_boot_grub_default_initrd_present{job="node-exporter"} == 0
+            for: 10m
+            labels:
+              severity: critical
+              category: infrastructure
+            annotations:
+              summary: "GRUB's default entry on {{ $labels.instance }} has no initrd — the next reboot will panic"
+              description: "The entry GRUB boots unattended loads a kernel with no initrd line. Root is btrfs-on-LVM and both are modules, so this kernel cannot mount / and panics in ~1.5 s with `VFS: Unable to mount root fs on unknown-block(0,0)`. Do not reboot. Fix on the host: `ls -l /boot/vmlinuz-* /boot/initrd.img-*` to find the kernel without an initrd, `sudo dpkg --configure -a` (it usually fails on a DKMS build — read /var/lib/dkms/<module>/<ver>/build/make.log), then `sudo update-initramfs -c -k <kver> && sudo update-grub`. Recovery if it is already rebooted: pick an older kernel under `Advanced options for Ubuntu`."
+              runbook: "docs/operations/incident-2026-10-24-node1-no-initrd-kernel-panic.md"
+          - alert: InstalledKernelMissingInitrd
+            expr: |
+              node_boot_kernel_initrd_present{job="node-exporter"} == 0
+            for: 30m
+            labels:
+              severity: warning
+              category: infrastructure
+            annotations:
+              summary: "Kernel {{ $labels.kernel }} on {{ $labels.instance }} has no initrd.img"
+              description: "/boot/vmlinuz-{{ $labels.kernel }} exists with no matching initrd.img. The GRUB entry for it will not boot, and it becomes the default as soon as anything runs update-grub. 30m of grace covers a normal kernel install. Same fix as GrubDefaultEntryHasNoInitrd."
+              runbook: "docs/operations/incident-2026-10-24-node1-no-initrd-kernel-panic.md"
+          - alert: DkmsModuleNotBuiltForNewestKernel
+            expr: |
+              node_boot_dkms_module_built{job="node-exporter"} == 0
+            for: 2h
+            labels:
+              severity: warning
+              category: infrastructure
+            annotations:
+              summary: "DKMS module {{ $labels.module }} is not built for {{ $labels.kernel }}"
+              description: "This is the leading indicator of the missing-initrd panic: `/etc/kernel/postinst.d/dkms` fails, `run-parts --exit-on-error` then skips initramfs-tools and zz-update-grub for that kernel. Read the error in /var/lib/dkms/{{ $labels.module }}/*/build/make.log. An API change Ubuntu backported without moving LINUX_VERSION_CODE is handled by the PRE_BUILD probe in /usr/src/realtek-rtl88xxau-*/dkms-backport-patch.sh."
+              runbook: "docs/operations/incident-2026-10-24-node1-no-initrd-kernel-panic.md"
+          # #1304: the dkms kernel hook is wrapped so a module build failure
+          # cannot stop initramfs-tools. A rebuilt node or a hand-removed
+          # diversion silently re-arms the 2026-10-24 panic.
+          - alert: DkmsKernelHookUnguarded
+            expr: |
+              node_boot_dkms_hook_guarded{job="node-exporter"} == 0
+            for: 1h
+            labels:
+              severity: warning
+              category: infrastructure
+            annotations:
+              summary: "/etc/kernel/postinst.d/dkms can abort the kernel postinst chain again"
+              description: "The dpkg diversion to dkms.distrib or the dkms-hook-guard wrapper is gone, so a failed DKMS build will again skip initramfs-tools for a new kernel. Re-run `sudo ./scripts/setup-boot-integrity-metrics.sh` on node1."
+              runbook: "docs/operations/incident-2026-10-24-node1-no-initrd-kernel-panic.md"
+          - alert: DpkgPackagesBroken
+            expr: |
+              node_boot_dpkg_packages_broken{job="node-exporter"} > 0
+            for: 2h
+            labels:
+              severity: warning
+              category: infrastructure
+            annotations:
+              summary: "{{ $value }} dpkg package(s) half-configured on {{ $labels.instance }}"
+              description: "A maintainer script failed; every later apt/unattended-upgrades run ends in `dpkg returned an error code (1)`, so security updates stop landing. This state persisted 30 days before the 2026-10-24 boot failure. List them: `dpkg -l | awk '$1 !~ /^(ii|rc)$/'`, then `sudo dpkg --configure -a`."
+              runbook: "docs/operations/incident-2026-10-24-node1-no-initrd-kernel-panic.md"
+          # #1305: DpkgPackagesBroken sees one way updates stop landing. The
+          # others are invisible to dpkg: unattended-upgrades keeps a package
+          # back on a resolver failure or a pending conffile prompt, logs a
+          # WARNING and exits 0. (A failed install does exit 1, and
+          # apt.systemd.daily then skips upgrade-stamp, but
+          # apt-daily-upgrade.service itself is always "success".)
+          # When this landed, the NVIDIA 570 security update had been kept
+          # back that way since 2026-05-22 (31 security updates pending).
+          # Same textfile (boot-integrity.prom) and meta-alert as above.
+          - alert: AptSecurityUpdatesNotApplied
+            # max by (instance, origin) drops node-exporter's `pod` label first:
+            # a DaemonSet roll starts new series, and a per-series [3d] window
+            # would restart with it (and keep the old pod's samples for 3 days).
+            expr: |
+              min_over_time(max by (instance, origin) (node_apt_upgrades_pending{job="node-exporter",origin="security"})[3d:15m]) > 0
+            for: 1h
+            labels:
+              severity: warning
+              category: infrastructure
+            annotations:
+              summary: "Security updates have been pending on {{ $labels.instance }} for 3 days (at least {{ $value }} throughout)"
+              description: "unattended-upgrades installs the -security pocket daily, so a security update that waits 3 days is being kept back. On node1: `/usr/lib/update-notifier/apt-check --human-readable`, `apt list --upgradable`, and `grep -E ' (WARNING|ERROR) ' /var/log/unattended-upgrades/unattended-upgrades.log | tail -20`. Usual causes: `has conffile prompt and needs to be upgraded manually`, `fails to be marked for upgrade` (resolver), a package on `Unattended-Upgrade::Package-Blacklist` (systemd, libsystemd, packagekit, libpam — apply those by hand in a quiet window), or unattended-upgrades not running (see UnattendedUpgradesNotRunning)."
+              runbook: "docs/operations/bare-metal-recovery.md"
+          - alert: UnattendedUpgradesFailing
+            expr: |
+              time() - node_apt_unattended_upgrades_last_error_timestamp_seconds{job="node-exporter"} < 86400
+            for: 15m
+            labels:
+              severity: warning
+              category: infrastructure
+            annotations:
+              summary: "unattended-upgrades logged an ERROR on {{ $labels.instance }} in the last 24h"
+              description: "Resolves 24 h after the last ERROR line, i.e. after one clean daily run. `grep ' ERROR ' /var/log/unattended-upgrades/unattended-upgrades.log | tail`; dpkg's side is in /var/log/unattended-upgrades/unattended-upgrades-dpkg.log. `Installing the upgrades failed!` / `dpkg returned an error` is the 2026-10-14→24 shape: check DpkgPackagesBroken and `sudo dpkg --configure -a`."
+              runbook: "docs/operations/incident-2026-10-24-node1-no-initrd-kernel-panic.md"
+          - alert: UnattendedUpgradesNotRunning
+            expr: |
+              time() - node_apt_unattended_upgrades_last_run_timestamp_seconds{job="node-exporter"} > 2 * 86400
+            for: 1h
+            labels:
+              severity: warning
+              category: infrastructure
+            annotations:
+              summary: "unattended-upgrades has not completed an install run on {{ $labels.instance }} in 2 days"
+              description: "/var/lib/apt/periodic/unattended-upgrades-stamp is written at the end of every install run; it runs daily from apt-daily-upgrade.timer. Check `systemctl list-timers apt-daily-upgrade.timer`, `/etc/apt/apt.conf.d/20auto-upgrades` (`APT::Periodic::Unattended-Upgrade \"1\"`), and `journalctl -u apt-daily-upgrade --since -3d` for a crash before the stamp."
+              runbook: "docs/operations/bare-metal-recovery.md"
+          # #1536: apt-check reads the local cache, so if `apt-get update`
+          # keeps failing, new security updates never appear as pending and
+          # every alert above stays quiet. One series per stamp (label
+          # `stamp`), each catching a different failure (apt 2.8.3, tested):
+          #   update-stamp — apt.systemd.daily touches it only when
+          #   `apt-get update` exits 0: catches repository errors (404
+          #   Release, unsigned/NO_PUBKEY → exit 100). Transport failures
+          #   (DNS, refused, TLS) exit 0, even when every source fails.
+          #   update-success-stamp — Post-Invoke-Success hook, runs when at
+          #   least one index fetched: catches every source unreachable.
+          # Not caught: transport failure of some sources only.
+          # apt.systemd.daily runs `apt-get update` at most once per calendar
+          # day (check_stamp compares day boundaries); with apt-daily.timer at
+          # 06/18:00 + RandomizedDelaySec=12h a healthy gap reaches ~42 h.
+          - alert: AptPackageListsStale
+            expr: |
+              time() - node_apt_update_success_timestamp_seconds{job="node-exporter"} > 2 * 86400
+            for: 1h
+            labels:
+              severity: warning
+              category: infrastructure
+            annotations:
+              summary: "apt `{{ $labels.stamp }}` on {{ $labels.instance }} is older than 2 days"
+              description: "While apt cannot refresh its lists, AptSecurityUpdatesNotApplied is blind: new security updates never appear as pending. `update-stamp` stale = apt.systemd.daily's `apt-get update` exited non-zero (a repository error: `E: … does not have a Release file`, `E: … is not signed` / NO_PUBKEY) or has not run. `update-success-stamp` stale = no index fetched at all (every source unreachable: DNS, egress, proxy). A single unreachable source exits 0 and keeps both fresh, so this does not catch it. On node1: `sudo apt-get update; echo rc=$?` (look for `E:` and `W: Failed to fetch`), `journalctl -u apt-daily --since -3d`, `systemctl list-timers apt-daily.timer`. apt-daily updates at most once per calendar day, so up to ~42 h between runs is normal."
+              runbook: "docs/operations/bare-metal-recovery.md"
+          - alert: BootIntegrityMetricsStale
+            expr: |
+              absent(node_boot_grub_default_initrd_present{job="node-exporter"})
+              or absent(node_apt_upgrades_pending{job="node-exporter",origin="security"})
+              or absent(node_apt_unattended_upgrades_last_run_timestamp_seconds{job="node-exporter"})
+              or absent(node_apt_update_success_timestamp_seconds{job="node-exporter",stamp="update-stamp"})
+              or absent(node_apt_update_success_timestamp_seconds{job="node-exporter",stamp="update-success-stamp"})
+              or (time() - node_textfile_mtime_seconds{job="node-exporter",file=~".*/boot-integrity.prom"}) > 3600
+            for: 30m
+            labels:
+              severity: warning
+              category: infrastructure
+            annotations:
+              summary: "boot-integrity.prom textfile metrics missing or older than 1h"
+              description: "None of the boot-integrity or apt alerts can fire without these series. Check `systemctl status boot-integrity-metrics.timer` on node1; re-run `sudo ./scripts/setup-boot-integrity-metrics.sh`. Only the apt series absent: /usr/lib/update-notifier/apt-check (package update-notifier-common) or /var/lib/apt/periodic/unattended-upgrades-stamp is missing, or apt-check failed — run it by hand; `E: Error: BrokenCount > 0` means broken dependencies (`sudo apt -f install`). Only `node_apt_update_success_timestamp_seconds` absent: /var/lib/apt/periodic/update-stamp (never had an apt.systemd.daily `apt-get update` exit 0 — check `APT::Periodic::Update-Package-Lists` in /etc/apt/apt.conf.d/20auto-upgrades) or /var/lib/apt/periodic/update-success-stamp (written by update-notifier-common's /etc/apt/apt.conf.d/15update-stamp) is missing."
+              runbook: "docs/operations/incident-2026-10-24-node1-no-initrd-kernel-panic.md"
+      - name: infra.pods
+        rules:
+          # The generic container crash-loop warning is upstream's
+          # KubePodCrashLooping (max_over_time(...[5m]) >= 1, 15m). This repo
+          # had its own `PodCrashLoopBackOff` (`waiting_reason > 0`, for: 10m)
+          # and it NEVER fired: a crash-looping container runs for 60–120 s
+          # between backoffs, the raw series has a gap every ~5 min, and each
+          # gap resets `for`. Over 2026-10-19..29 it went pending 58 times and
+          # firing 0 — including the 17.5 h tor exit-node loop (#1517). Deleted;
+          # every rule below smooths with max_over_time.
+          #
+          # The critical layer (#1517). Warnings reach Discord only and nobody
+          # reads them: the tor exit node crash-looped 19:04Z → 12:46Z with
+          # three warnings firing and was found by the owner asking. Grouped by
+          # (namespace, container) with a 10 min lookback so a pod replacement
+          # (tor: 8 min between pods, then a second ReplicaSet) does not reset
+          # the hour. Init containers included (2026-08-27, hermes: 11h48m).
+          # Job pods excluded (KubeJobFailedRecent / BackupCronJobFailed own those).
+          # Replay over 10.6 d of retention: only tor held 60 min; the next
+          # longest were the iCloud mirror's deliberate loop on token expiry
+          # (45 min continuous, which this SHOULD page for once it lasts — 132
+          # days silent on 2026-10-22) and a cluster of ~32 min runs during the
+          # 10-23 dqlite stall (kyverno, gpu-operator, sops, buzz-acp — already
+          # paged by ContainerRestartWave / LeaderLeaseChurn).
+          - alert: PodCrashLoopingSustained
+            expr: |
+              max by (namespace, container) (
+                (
+                  max_over_time(kube_pod_container_status_waiting_reason{job="kube-state-metrics",reason="CrashLoopBackOff"}[10m])
+                  or
+                  max_over_time(kube_pod_init_container_status_waiting_reason{job="kube-state-metrics",reason="CrashLoopBackOff"}[10m])
+                )
+                unless on (namespace, pod) kube_pod_owner{owner_kind="Job"}
+              ) >= 1
+            for: 1h
+            labels:
+              severity: critical
+              category: infrastructure
+            annotations:
+              summary: "{{ $labels.namespace }}/{{ $labels.container }} has been crash-looping for over an hour"
+              description: "Container (or init container) {{ $labels.container }} in {{ $labels.namespace }} has been in CrashLoopBackOff for 1 h, across pod replacements. It will not recover on its own. `kubectl get pods -n {{ $labels.namespace }}` for the pod, then `kubectl logs -n {{ $labels.namespace }} <pod> -c {{ $labels.container }} --previous | tail -50`. A non-idempotent init container needs `kubectl delete pod`. If the workload was meant to be off, check that its operator honours the off setting (#1517). If ApiserverWatchCacheFrozen is also firing, the state may be stale — clear that first."
+              runbook: "docs/operations/incident-2026-10-28-tor-exit-node-ran-despite-replicas-zero.md"
+          # An INIT container crashloop is invisible to upstream
+          # KubePodCrashLooping, and that
+          # blind spot cost 11h48m of hermes cron downtime on 2026-08-27:
+          # kube-state-metrics reports init containers under a SEPARATE metric
+          # (kube_pod_init_container_status_waiting_reason), and no rule
+          # referenced it. Measured over that outage:
+          #   kube_pod_container_status_waiting_reason{namespace="hermes",
+          #     reason="CrashLoopBackOff"}                       -> 0 series
+          #   kube_pod_init_container_status_waiting_reason{...}  -> present
+          # So every crashloop rule evaluated an empty vector and stayed silent
+          # while the pod sat in Init:CrashLoopBackOff for half a day. Same shape
+          # as the CNPG PodMonitor gap above: the rule existed, the series did
+          # not. docs/operations/incident-2026-08-27-hermes-ca-bundle-crashloop.md
+          # Was a raw `waiting_reason > 0` with for: 10m until #1517 — the same
+          # shape that kept PodCrashLoopBackOff from ever firing (gaps between
+          # backoffs reset `for`); smoothed like upstream now.
+          - alert: PodInitCrashLoopBackOff
+            expr: |
+              max_over_time(kube_pod_init_container_status_waiting_reason{job="kube-state-metrics",reason="CrashLoopBackOff"}[5m]) >= 1
+            for: 10m
+            labels:
+              severity: warning
+              category: infrastructure
+            annotations:
+              summary: "Pod {{ $labels.namespace }}/{{ $labels.pod }} stuck in Init:CrashLoopBackOff"
+              description: "Init container {{ $labels.container }} has been crash-looping for >10 minutes, so the pod's real containers have never started. A non-idempotent init container cannot recover on its own — check logs (`kubectl logs -n {{ $labels.namespace }} {{ $labels.pod }} -c {{ $labels.container }}`); `kubectl delete pod` gives it a fresh sandbox."
+
+  # Control-plane rules. None of the four outages on 2026-10-12 was caught by
+  # an alert (#1060); the apiserver-kicker cold restarts of 2026-10-10 fired 18
+  # times in 30 days unnoticed (#1028). Every signal below was already being
+  # scraped — nothing evaluated it. microk8s runs apiserver, scheduler,
+  # controller-manager and kubelet in ONE process (kubelite), so the
+  # `job="apiserver"` series stand for the whole control plane; the same
+  # metrics also appear under the kube-scheduler/kube-controller-manager jobs
+  # (same /metrics endpoint) and must not be summed across jobs.
+  controlplane:
+    groups:
+      - name: controlplane.kubelite
+        rules:
+          # #1028. kubelite restarted but the node did not reboot: the
+          # apiserver-kicker (cert SAN rebuild on any `hostname -I` change),
+          # unattended-upgrades' daemon-reexec, `microk8s refresh-certs`, or a
+          # crash. Each one SIGKILLs every container on the node and re-runs
+          # init sequences; restart counts drown in OOM noise, KubeNodeNotReady
+          # needs 15 min and kubelite is back in ~80 s — this is the signal that
+          # is not drowned. 17 such restarts in the 14 days before this rule.
+          # #1270: k8s-dqlite aborts on a libdqlite WAL-index assertion
+          # (canonical/dqlite#908, fixed in #909, not yet in any MicroK8s
+          # revision) and systemd restarts it in ~1 s: a storage blip and a
+          # full apiserver<->kine reconnect that nothing else surfaces. The
+          # gauge is NRestarts from the boot-integrity textfile (15 min); it
+          # resets on a manual start, so compare against 1h ago, not changes().
+          - alert: K8sDqliteCrashRestarted
+            expr: |
+              node_service_auto_restarts{job="node-exporter",unit="snap.microk8s.daemon-k8s-dqlite.service"}
+                - node_service_auto_restarts{job="node-exporter",unit="snap.microk8s.daemon-k8s-dqlite.service"} offset 1h
+                > 0
+            labels:
+              severity: warning
+              category: infrastructure
+            annotations:
+              summary: "k8s-dqlite crashed and was restarted by systemd"
+              description: "systemd auto-restarted k8s-dqlite in the last hour. Check `sudo journalctl -u snap.microk8s.daemon-k8s-dqlite --since -2h | grep -E 'Assertion|core-dump'` and `coredumpctl list k8s-dqlite`; a vfsMainFileShmMap assertion is #1270 (keep the core for upstream)."
+              runbook: "docs/operations/incident-2026-10-23-k8s-dqlite-watch-poll-loop-exit.md"
+          - alert: KubeliteRestartedWithoutReboot
+            expr: |
+              changes(process_start_time_seconds{job="apiserver"}[30m]) > 0
+                unless on() changes(node_boot_time_seconds[30m]) > 0
+            for: 1m
+            labels:
+              severity: warning
+              category: infrastructure
+            annotations:
+              summary: "kubelite restarted on {{ $labels.instance }} without a node reboot"
+              description: "The apiserver's process_start_time_seconds changed in the last 30m while node_boot_time_seconds did not. Every container on the node was cold-restarted. Find the cause on the host: `journalctl -u snap.microk8s.daemon-kubelite -u snap.microk8s.daemon-apiserver-kicker -u unattended-upgrades --since -1h`. Expect init-container reruns and ContainerStatusUnknown job pods in its wake."
+              runbook: "docs/operations/incident-2026-10-10-apiserver-kicker-ipv6-flap.md"
+          # 2026-10-12: after one kubelite restart under memory pressure the
+          # watch cache went silently stale — k8s-dqlite stopped delivering
+          # events, the apiserver kept answering, and for 6 h the scheduler saw
+          # no new pods. Baseline here is ~50 watch events/s.
+          # `== 0` NEVER matched (2026-10-22): a dead watch still trickles
+          # ~0.1 ev/s (the apiserver's own leases/events), so this rule was
+          # silent through every episode it was written for — 10-12, 10-13,
+          # 10-14, 10-21 20:51 and 10-22 02:00 (1–5 ev/s for 2 h 40 m).
+          # `< 5` replayed over 14 d: fires on exactly those five windows and
+          # on nothing else (209 five-minute buckets, all inside them).
+          - alert: ApiserverWatchStalled
+            expr: |
+              sum(rate(apiserver_watch_events_total{job="apiserver"}[5m])) < 5
+                and on() up{job="apiserver"} == 1
+            for: 5m
+            labels:
+              severity: critical
+              category: infrastructure
+            annotations:
+              summary: "apiserver is serving but delivering almost no watch events ({{ $value | printf \"%.1f\" }}/s, baseline ~50)"
+              description: "Watch event rate below 5/s for 5 min while up{job=\"apiserver\"}==1: the watch cache is stale (k8s-dqlite mute — it happens on a dqlite stall with no restart at all, 2026-10-22 02:01 `database is locked`). Controllers and the scheduler are blind. Runbook: `sudo snap restart microk8s.daemon-k8s-dqlite && sleep 20 && sudo snap restart microk8s.daemon-kubelite` — dqlite FIRST, then kubelite; kubelite alone does NOT clear it (2026-10-22 02:42)."
+              runbook: "docs/operations/incident-2026-10-12-fleet-memory-control-plane-loop.md"
+          # 2026-10-23: the root cause of every episode above is k8s-dqlite
+          # v1.8.1's single watch poll goroutine exiting on one slow query
+          # (k8s-dqlite#364). Its streams then keep sending progress
+          # notifications pinned at the last published revision, so EVERY
+          # resource cache's resourceVersion stops moving. On a live feed the
+          # pods cache advances at every scrape (progress notify every 5 s):
+          # replayed over 04:30–05:30 that day this read 7–9 per 5 m until
+          # 04:56 and exactly 0 from 05:05 for the 11 h the cache was frozen.
+          # Names the layer that ApiserverWatchStalled only infers.
+          - alert: ApiserverWatchCacheFrozen
+            expr: |
+              changes(apiserver_watch_cache_resource_version{job="apiserver",group="",resource="pods"}[5m]) == 0
+                and on() up{job="apiserver"} == 1
+            for: 5m
+            labels:
+              severity: critical
+              category: infrastructure
+            annotations:
+              summary: "apiserver watch cache resourceVersion has not moved for 10 min — k8s-dqlite's watch poll loop is dead"
+              description: "k8s-dqlite v1.8.1 stops delivering watch events for the life of the process after one event query exceeds --watch-query-timeout (k8s-dqlite#364; mitigated with 10m on this host). Controllers, scheduler and kubelet are blind; kubectl still reads quorum. Runbook: `sudo snap restart microk8s.daemon-k8s-dqlite && sleep 20 && sudo snap restart microk8s.daemon-kubelite` — dqlite FIRST. Confirm with: kubectl get --raw '/api/v1/pods?resourceVersion=0&limit=1' vs '?limit=1' resourceVersion."
+              runbook: "docs/operations/incident-2026-10-23-k8s-dqlite-watch-poll-loop-exit.md"
+          # Same incident, the other face: every consistent LIST fell back to
+          # the datastore and cost a flat 3 s. fallback="true" has no series at
+          # all in normal operation, so the threshold is deliberately low.
+          - alert: ApiserverConsistentReadFallback
+            expr: |
+              sum(rate(apiserver_watch_cache_consistent_read_total{job="apiserver",fallback="true"}[5m])) > 1
+            for: 10m
+            labels:
+              severity: critical
+              category: infrastructure
+            annotations:
+              summary: "apiserver consistent reads are bypassing the watch cache ({{ printf \"%.1f\" $value }}/s)"
+              description: "The watch cache cannot serve consistent LISTs — it is behind the datastore. Every list costs seconds and the cache may be stale. Same runbook as ApiserverWatchStalled: restart k8s-dqlite, then kubelite."
+              runbook: "docs/operations/incident-2026-10-12-fleet-memory-control-plane-loop.md"
+          # The visible signature of the stale cache: five StatefulSets
+          # reported readyReplicas=1 with no pod in storage for 6 h. Compares
+          # kube-state-metrics' view of the StatefulSet against its view of the
+          # pods; `or … * 0` keeps StatefulSets whose pods are all gone in the
+          # comparison instead of dropping them from the vector match.
+          - alert: StatefulSetReadyPodsMissing
+            expr: |
+              (
+                max by (namespace, statefulset) (kube_statefulset_status_replicas_ready)
+                - (
+                  count by (namespace, statefulset) (
+                    label_replace(kube_pod_info{created_by_kind="StatefulSet"}, "statefulset", "$1", "created_by_name", "(.*)")
+                  )
+                  or max by (namespace, statefulset) (kube_statefulset_status_replicas_ready) * 0
+                )
+              ) > 0
+            for: 10m
+            labels:
+              severity: critical
+              category: infrastructure
+            annotations:
+              summary: "StatefulSet {{ $labels.namespace }}/{{ $labels.statefulset }} reports {{ $value }} more ready replica(s) than pods exist"
+              description: "readyReplicas exceeds the number of pods kube-state-metrics can see for this StatefulSet. On 2026-10-12 this meant the apiserver's watch cache was stale and the scheduler was blind for 6 h. Confirm with `kubectl get sts,pods -n {{ $labels.namespace }}`; if they disagree, restart k8s-dqlite then kubelite."
+              runbook: "docs/operations/incident-2026-10-12-fleet-memory-control-plane-loop.md"
+
+          # The "wall of restarts": many containers across many namespaces
+          # terminating within the same minute. That is the only signature of
+          # a control-plane stall that Prometheus actually sees from inside
+          # the cluster. On 2026-10-20 17:03 k8s-dqlite stopped committing;
+          # the apiserver kept answering reads from its watch cache, so
+          # up{job="apiserver"} stayed 1, kube-state-metrics still reported
+          # the node Ready, ApiserverWatchStalled stayed quiet (events kept
+          # flowing for cached resources), and the 5xx / write-latency
+          # series barely moved — 13 leader-election controllers exiting in
+          # six seconds at 17:04:39 was the whole picture. Same shape on
+          # 10-10 (apiserver-kicker) and the 10-12/10-13 loop.
+          #
+          # 7-day baseline of restarts per 5 min cluster-wide: ≤ 6 at rest,
+          # with spikes of 11–12 twice (10-18 00h, 10-20 16h) and 14–63 on
+          # every real control-plane event. 15 sits above the noise and under
+          # every incident. No `for`: the wave is over in seconds, and the
+          # increase() window carries it for 5 min.
+          - alert: ContainerRestartWave
+            expr: |
+              sum(increase(kube_pod_container_status_restarts_total[5m])) >= 15
+            labels:
+              severity: critical
+              category: infrastructure
+            annotations:
+              summary: "{{ $value | printf \"%.0f\" }} container restarts across the cluster in 5 minutes"
+              description: "A restart wave this size is a control-plane event (dqlite stall, kubelite restart, apiserver-kicker), not an application fault. Check `kubectl get pods -A --sort-by=.status.startTime | tail -30`, then on the host `journalctl --since '10 min ago' -u snap.microk8s.daemon-k8s-dqlite | grep -c level=error` and `systemctl show snap.microk8s.daemon-kubelite -p ActiveEnterTimestamp`. If dqlite errors are already falling, do NOT restart anything — the kubelite restart re-runs every init container and is the bigger outage. One operator on the host at a time."
+              runbook: "docs/operations/incident-2026-10-20-requests-rollout-dqlite-stall.md"
+
+          # The leading signal (#1172). The kubelet renews the node Lease
+          # every 10 s; kube-state-metrics re-reads it every 30 s, so
+          # `time() - renewTime` sits at 15–25 s. It only climbs when the
+          # renewal cannot be committed (k8s-dqlite stalled) or when ksm's
+          # watch cache has gone stale after a kubelite restart — and those
+          # are the two control-plane failure shapes this cluster has. The
+          # node Ready condition is useless here: on 2026-10-20 17:03 the
+          # node was NotReady for 3 min, kubelet-side, and
+          # kube_node_status_condition read `true` throughout, because the
+          # status update that would have said otherwise was itself stuck
+          # behind dqlite. The lease age read 51 → 162 s over the same
+          # minutes. 14-day replay at >60 s (range must end at `now`; a
+          # future `end` ramps the age through the 5-min lookback): seven
+          # episodes, every one a known control-plane event (10-12 08:00
+          # 6 h stale cache, 10-12 15:02 and 16:22 recovery restarts, 10-13
+          # 18:01 2 h and 10-14 20:10 37 min stale after kubelite restarts
+          # — both undocumented at the time — 10-20 17:03), zero false
+          # positives. Fires 2–3 min before the 300 s not-ready
+          # toleration evicts every pod, which is the window to act in.
+          - alert: NodeLeaseRenewalStalled
+            expr: |
+              time() - max(kube_lease_renew_time{job="kube-state-metrics",namespace="kube-node-lease"}) > 60
+            for: 1m
+            labels:
+              severity: critical
+              category: infrastructure
+            annotations:
+              summary: "node Lease not renewed for {{ $value | printf \"%.0f\" }}s — control plane stalled"
+              description: "The kubelet's node Lease (kube-node-lease) has not advanced for over a minute as seen by kube-state-metrics. Either k8s-dqlite is not committing writes or the apiserver's watch cache is stale after a kubelite restart. At 300 s the taint manager evicts every pod on the node. Act now, one operator on the host: `ssh node1 'sudo journalctl -u snap.microk8s.daemon-k8s-dqlite --since -5m | grep -c level=error'`; if dqlite is erroring, `sudo snap restart microk8s.daemon-k8s-dqlite && sleep 20 && sudo snap restart microk8s.daemon-kubelite` — dqlite FIRST. If the age keeps climbing with no dqlite errors after a recent kubelite restart, it is the stale-cache shape: same command."
+              runbook: "docs/operations/incident-2026-10-20-requests-rollout-dqlite-stall.md"
+
+          # The cause layer of the restart wave (#1271). Every controller
+          # here (Kyverno, CNPG, cert-manager, sops, gpu-operator, the
+          # provisioners, openclaw-operator, tor-controller, image-updater)
+          # exits on `leader election lost`, and on this node they lose it
+          # together: a dqlite stall misses one lease renewal for all of
+          # them. kube-state-metrics labels `kube_lease_owner` with the
+          # holder identity, so a lease that had two holders inside 15 min
+          # changed hands. Three or more leases changing hands together is a
+          # control-plane event, not a rollout. 14-day replay: 14 episodes,
+          # every one a known stall or restart (10-20 17:09, 10-22 01:19,
+          # 10-23 16:24, 10-23 17:59 …); four of them (10-18 00:04, 10-22
+          # 02:44 and 17:59, 10-23 04:44) never reached ContainerRestartWave's
+          # 15 restarts. Counted 9 leases at once on 10-23 18:00. No `for`.
+          # Count distinct `lease_holder` values, not series: a
+          # kube-state-metrics restart changes `pod`/`instance` on every
+          # series, so counting series paged critical for 15 min on
+          # 2026-11-02 14:14 (KSM rolled by #1635, 0 leases changed hands).
+          # The 10-23→11-02 replay is otherwise identical (7 episodes).
+          # The churned leases must also span at least 2 namespaces (#2205):
+          # kyverno alone holds 5 leases, so its planned 3.10 rollout on
+          # 2026-11-25 13:35 paged critical and held the next merge 15 min
+          # with no control-plane fault. Replay 11-15→11-25: 8 episodes, the 7
+          # real ones spanned 3-5 namespaces at every step, the kyverno
+          # rollout exactly 1. No kube-system lease changed holder in any of
+          # them (kubelite holds those in-process), so a kube-system guard
+          # would have silenced the real stalls too.
+          - alert: LeaderLeaseChurn
+            expr: |
+              count(
+                count by (namespace, lease) (
+                  count by (namespace, lease, lease_holder) (last_over_time(kube_lease_owner{namespace!="kube-node-lease"}[15m]))
+                ) > 1
+              ) >= 3
+              and on ()
+              count(
+                count by (namespace) (
+                  count by (namespace, lease) (
+                    count by (namespace, lease, lease_holder) (last_over_time(kube_lease_owner{namespace!="kube-node-lease"}[15m]))
+                  ) > 1
+                )
+              ) >= 2
+            labels:
+              severity: critical
+              category: infrastructure
+            annotations:
+              summary: "{{ $value | printf \"%.0f\" }} controller leader leases changed holder in 15 min — controllers lost leader election together"
+              description: "Several operators exited on `leader election lost` within the same window: the apiserver could not commit their lease renewals (k8s-dqlite stall) or the watch cache went stale. Each exit is a pod restart and a cold reconcile — the openclaw-operator's reconcile rolls the gateway fleet. Which ones: `count by (namespace, lease) (last_over_time(kube_lease_owner[15m])) > 1` in Prometheus. On the host, one operator at a time: `journalctl -u snap.microk8s.daemon-k8s-dqlite --since -15m | grep -c level=error`; if errors are already falling, do not restart anything."
+              runbook: "docs/operations/incident-2026-10-23-openclaw-label-flipflop-gateway-rollouts.md"
+
+  # OpenClaw gateways are chat-facing agents: the first external signal of a
+  # crash loop is an unanswered DM. Fleet-wide restart counts are unusable
+  # (~220/day of OOM noise, incident 2026-10-10) but clean when scoped to
+  # container="openclaw". Upstream KubePodCrashLooping covers this at warning
+  # after 15 min (PodCrashLoopingSustained at critical after 1 h); five
+  # instances looped for 5 min on 2026-10-12 06:40 UTC
+  # (#1054) and nothing fired. These are critical so they reach email.
+  alertingmeta:
+    groups:
+      - name: alerting.meta
+        rules:
+          - alert: WarningStanding
+            expr: |
+              label_replace(
+                ALERTS{alertstate="firing", severity="warning"},
+                "source_alert", "$1", "alertname", "(.+)"
+              )
+            for: 12h
+            labels:
+              severity: digest
+              category: monitoring-integrity
+            annotations:
+              summary: "{{ $labels.source_alert }} has been firing for more than 12 h"
+              description: "A warning nobody has acted on. Fix it, or acknowledge it with an expiring silence that covers both alerts: `amtool silence add 'alertname=~\"{{ $labels.source_alert }}|WarningStanding\"' 'source_alert=~\"|{{ $labels.source_alert }}\"' --duration=7d --comment=...`. A warning that is never worth acting on should be deleted, not silenced forever."
+              runbook: "https://github.com/example/homelab/blob/main/docs/infrastructure/alerting.md#daily-digest-of-standing-warnings-telegram"
+
+# Alertmanager routing.
+#
+# Default behavior: ALL alerts route to the 'null' receiver. This matches the
+# pre-issue-#32 behavior (alerts visible in the Alertmanager UI, no external
+# delivery) and avoids any chance of a misconfigured webhook causing a startup
+# loop or alert storm.
+#
+# To enable Discord delivery:
+#   1. Create a Discord channel webhook (Server Settings → Integrations → Webhooks).
+#   2. Encrypt the URL into a SopsSecret at:
+#        argocd/observability/prometheus/secrets/alertmanager-discord-webhook.yaml
+#      (creates Secret 'alertmanager-discord-webhook' with key 'url' in the
+#       'observability' namespace).
+#   3. Uncomment the `discord_configs` receiver below and the route entries
+#      that send severity=critical/warning to it.
+#   4. Mount the secret into Alertmanager via alertmanagerSpec.secrets.
+#
+# Email delivery (Brevo SMTP relay) is wired up below for severity=critical
+# alerts as an additive channel — Discord routing (when enabled) still fires.
+# The SMTP password lives in the SopsSecret
+# `argocd/observability/prometheus/secrets/alertmanager-smtp-password.yaml`,
+# materialised as Secret `alertmanager-smtp-password` (key `password`) and
+# mounted at /etc/alertmanager/secrets/alertmanager-smtp-password/password
+# via alertmanagerSpec.secrets. Alertmanager v0.27+ supports global
+# `smtp_auth_password_file` (chart 79.0.1 ships v0.28.1).
+# Full runbook: docs/infrastructure/alerting.md
+
+kube-state-metrics:
+  podSecurityContext:
+    seccompProfile:
+      type: RuntimeDefault
+  resources:
+    requests:
+      cpu: 50m
+      memory: 64Mi
+    limits:
+      memory: 256Mi
+  # Chart default collector list (kube-state-metrics subchart of
+  # kube-prometheus-stack 79.0.1) minus `secrets` (#1598). Dropping the
+  # collector also drops the ClusterRole's `list/watch secrets` rule, so a
+  # stolen KSM token (velero node-agent can read every projected SA token
+  # on the node) no longer reads every Secret in the cluster. Nothing in
+  # this repo consumes `kube_secret_*`. Re-sync this list on chart bumps.
+  collectors:
+    - certificatesigningrequests
+    - configmaps
+    - cronjobs
+    - daemonsets
+    - deployments
+    - endpoints
+    - horizontalpodautoscalers
+    - ingresses
+    - jobs
+    - leases
+    - limitranges
+    - mutatingwebhookconfigurations
+    - namespaces
+    - networkpolicies
+    - nodes
+    - persistentvolumeclaims
+    - persistentvolumes
+    - poddisruptionbudgets
+    - pods
+    - replicasets
+    - replicationcontrollers
+    - resourcequotas
+    - services
+    - statefulsets
+    - storageclasses
+    - validatingwebhookconfigurations
+    - volumeattachments
+
+prometheusOperator:
+  securityContext:
+    seccompProfile:
+      type: RuntimeDefault
+  resources:
+    requests:
+      cpu: 100m
+      memory: 128Mi
+    limits:
+      memory: 512Mi
+  # Resources for the config-reloader sidecar the operator injects into
+  # every Prometheus, Alertmanager and ThanosRuler pod. Without this the
+  # sidecar has no limits/requests and the Kyverno `require-resource-limits`
+  # enforce policy (observability is not in its namespace exclusion list)
+  # blocks pod creation on every StatefulSet roll. Single operator-level
+  # knob — fixes Alertmanager and Prometheus reloaders together.
+  prometheusConfigReloader:
+    resources:
+      requests:
+        cpu: 10m
+        memory: 32Mi
+      limits:
+        memory: 64Mi
+
+alertmanager:
+  alertmanagerSpec:
+    securityContext:
+      seccompProfile:
+        type: RuntimeDefault
+    # Select the `discord` AlertmanagerConfig
+    # (resources/alertmanager-discord-config.yaml). No namespace selector is
+    # set, so only AlertmanagerConfigs in the Alertmanager's own namespace
+    # (observability) are merged. `telegram` and `heartbeat` carry the same
+    # `alertmanagerConfig: discord` label so this selector merges them too.
+    alertmanagerConfigSelector:
+      matchLabels:
+        alertmanagerConfig: discord
+    # `None` stops the operator injecting a `namespace="observability"`
+    # matcher onto the AlertmanagerConfig's first-level route, so Discord
+    # routing stays purely severity-based across every namespace.
+    alertmanagerConfigMatcherStrategy:
+      type: None
+    resources:
+      requests:
+        cpu: 50m
+        memory: 64Mi
+      limits:
+        memory: 256Mi
+    storage:
+      volumeClaimTemplate:
+        spec:
+          storageClassName: microk8s-hostpath
+          accessModes: ["ReadWriteOnce"]
+          resources:
+            requests:
+              storage: 10Gi
+    # Mount secrets into the Alertmanager pod at
+    # /etc/alertmanager/secrets/<name>/<key>. Discord webhook is commented
+    # out until that secret exists; SMTP password is required by the
+    # email-critical receiver below.
+    secrets:
+      - alertmanager-smtp-password
+      # - alertmanager-discord-webhook
+  ingress:
+    enabled: true
+    ingressClassName: public
+    hosts:
+      - alertmanager.example.home
+      - alertmanager.example.com
+    paths:
+      - /
+  config:
+    global:
+      resolve_timeout: 5m
+      # Brevo SMTP relay (STARTTLS on 587). Password is read from a file
+      # mounted via alertmanagerSpec.secrets so it never appears in
+      # alertmanager.yaml on disk or in `kubectl get secret -o yaml`.
+      smtp_smarthost: 'smtp-relay.brevo.com:587'
+      smtp_from: 'noreply@example.com'
+      smtp_hello: 'example.home'
+      smtp_auth_username: 'owner@example.com'
+      smtp_auth_password_file: /etc/alertmanager/secrets/alertmanager-smtp-password/password
+      smtp_require_tls: true
+    route:
+      receiver: 'null'
+      group_by: ['alertname', 'namespace']
+      group_wait: 30s
+      group_interval: 5m
+      repeat_interval: 12h
+      routes:
+        # The operator PREPENDS the AlertmanagerConfig routes (discord,
+        # heartbeat, telegram — by name) ahead of these, each with
+        # `continue: true` forced (docs/infrastructure/alerting.md →
+        # Routing merge). There is no `Watchdog → null` route any more
+        # (#967): `heartbeat` sends Watchdog to healthchecks.io every
+        # minute, and its `severity: none` matches nothing below.
+        # Email all critical alerts. Keep `continue: true` and keep it before
+        # any catch-all.
+        - matchers:
+            - severity = "critical"
+          receiver: 'email-critical'
+          continue: true
+        # NOTE: the previous `severity = "critical" → null` and
+        # `severity = "warning" → null` child routes were removed on
+        # purpose. The root `receiver: 'null'` absorbs anything that
+        # matches no child route. Discord receivers/routes live in
+        # resources/alertmanager-discord-config.yaml.
+    receivers:
+      - name: 'null'
+      - name: 'email-critical'
+        email_configs:
+          - to: 'owner@example.com'
+            send_resolved: true
+            headers:
+              Subject: '[{{ .Status | toUpper }}{{ if eq .Status "firing" }}:{{ .Alerts.Firing | len }}{{ end }}] {{ .GroupLabels.alertname }} ({{ .CommonLabels.severity }})'
+            html: |
+              <h3>{{ .Status | toUpper }} — {{ .GroupLabels.alertname }}</h3>
+              <p><b>Severity:</b> {{ .CommonLabels.severity }}<br/>
+              <b>Namespace:</b> {{ .CommonLabels.namespace }}</p>
+              {{ range .Alerts }}
+              <hr/>
+              <p><b>{{ .Labels.alertname }}</b><br/>
+              <b>Summary:</b> {{ .Annotations.summary }}<br/>
+              {{ if .Annotations.description }}<b>Description:</b> {{ .Annotations.description }}<br/>{{ end }}
+              {{ if .Annotations.runbook }}<b>Runbook:</b> {{ .Annotations.runbook }}<br/>{{ end }}
+              <b>Started:</b> {{ .StartsAt }}{{ if not .EndsAt.IsZero }}<br/><b>Ended:</b> {{ .EndsAt }}{{ end }}</p>
+              {{ end }}
+            text: |
+              {{ .Status | toUpper }} — {{ .GroupLabels.alertname }}
+              Severity: {{ .CommonLabels.severity }}
+              Namespace: {{ .CommonLabels.namespace }}
+              {{ range .Alerts }}
+              ---
+              {{ .Labels.alertname }}
+              Summary: {{ .Annotations.summary }}
+              {{ if .Annotations.description }}Description: {{ .Annotations.description }}
+              {{ end }}{{ if .Annotations.runbook }}Runbook: {{ .Annotations.runbook }}
+              {{ end }}Started: {{ .StartsAt }}
+              {{ if not .EndsAt.IsZero }}Ended: {{ .EndsAt }}
+              {{ end }}{{ end }}
+      # - name: 'discord-critical'
+      #   discord_configs:
+      #     - webhook_url_file: /etc/alertmanager/secrets/alertmanager-discord-webhook/url
+      #       title: '🚨 [{{ .Status | toUpper }}] {{ .GroupLabels.alertname }}'
+      #       message: |
+      #         {{ range .Alerts }}
+      #         **{{ .Labels.alertname }}** ({{ .Labels.severity }})
+      #         {{ .Annotations.summary }}
+      #         {{ if .Annotations.description }}{{ .Annotations.description }}{{ end }}
+      #         {{ if .Annotations.runbook }}Runbook: {{ .Annotations.runbook }}{{ end }}
+      #         {{ end }}
+      # - name: 'discord-warning'
+      #   discord_configs:
+      #     - webhook_url_file: /etc/alertmanager/secrets/alertmanager-discord-webhook/url
+      #       title: '⚠️ [{{ .Status | toUpper }}] {{ .GroupLabels.alertname }}'
+      #       message: |
+      #         {{ range .Alerts }}
+      #         **{{ .Labels.alertname }}**
+      #         {{ .Annotations.summary }}
+      #         {{ end }}
+    # inhibit_rules left unset on purpose: the chart default already provides
+    # critical→warning|info, warning→info, and the InfoInhibitor mechanism.
+    # Helm list-replaces, so any value here would drop the chart defaults.
+
+grafana:
+  enabled: false
+
+nodeExporter:
+  enabled: true
+
+# Subchart values. `nodeExporter.*` above only toggles the subchart; every
+# other node-exporter setting lives here (a `nodeExporter.extraArgs` block
+# sat in this file for 165 days without rendering anything — found when the
+# tailscale textfile metrics never reached Prometheus, 2026-10-21).
+prometheus-node-exporter:
+  # Pod-level in subchart 4.49.x; the DaemonSet has no seccompProfile by
+  # default (kubelet seccompDefault is off on this node, so unset = Unconfined).
+  #
+  # Own uid/gid 9100, not the chart's 65534 (#1584). node-exporter sees every
+  # host process (hostPID, and /host/proc is the host's procfs), and the kernel
+  # lets a process open /proc/<pid>/environ and /proc/<pid>/root of every
+  # *same-uid* process. 19 other workloads run as 65534 (2026-11-01), among
+  # them kube-state-metrics (whose token lists every Secret) and openclaw-local
+  # (reviewer-agent, whose /proc/<pid>/root is a data-boundary path). 9100 is used by no
+  # other process on the node. Nothing node-exporter reads depends on uid/gid
+  # 65534: the textfile dir and udev data are root 0755/0644, and the /sys
+  # files that are not world-readable are root-only either way.
+  securityContext:
+    runAsUser: 9100
+    runAsGroup: 9100
+    fsGroup: 9100
+    seccompProfile:
+      type: RuntimeDefault
+  resources:
+    requests:
+      cpu: 50m
+      memory: 64Mi
+    limits:
+      memory: 256Mi
+  # Chart 94 moved the filesystem excludes into defaultArgs and appends
+  # extraArgs after them. node-exporter exits on a repeated flag
+  # ("flag ... cannot be repeated"), so the excludes live here, replacing
+  # the chart defaults, and must not also appear in extraArgs.
+  defaultArgs:
+    - --collector.filesystem.mount-points-exclude=^/(dev|proc|sys|var/lib/docker/.+|var/lib/kubelet/.+)($|/)
+    - --collector.filesystem.fs-types-exclude=^(autofs|binfmt_misc|bpf|cgroup2?|configfs|debugfs|devpts|devtmpfs|fusectl|hugetlbfs|iso9660|mqueue|nsfs|overlay|proc|procfs|pstore|rpc_pipefs|securityfs|selinuxfs|squashfs|sysfs|tracefs|erofs)$
+  extraArgs:
+    # Host dir written by scripts/setup-tailscale-metrics.sh (tailscale.prom).
+    # hostRootFsMount (chart default: on) puts the host / at /host/root.
+    - --collector.textfile.directory=/host/root/var/lib/node_exporter/textfile_collector

@@ -1,0 +1,90 @@
+# Bitcoin Knots Configuration (using cosmicrocks/bitcoin chart)
+
+nameOverride: "bitcoin-knots"
+fullnameOverride: "bitcoin-knots"
+
+# MIGRATION: set to 0 while block data copies from NFS to local storage.
+# Set back to 1 after copy job completes.
+replicaCount: 0
+
+priorityClassName: blockchain
+
+image:
+  repository: ghcr.io/cosmicrocks/knots
+  # Same version, pinned to its digest (2026-11-04): the tag was rebuilt
+  # (image created 2026-01-26, three months after the release). The only newer
+  # cosmicrocks image is 29.3.knots20260508, which requires opting into the RDTS
+  # soft fork; see docs/services/bitcoin.md before bumping.
+  tag: "29.2.knots20251010@sha256:d7db5cd4079b731b76e2d8905a64dcf3943bc651b2b0966b8f740ab5991a523e"
+  pullPolicy: IfNotPresent
+
+# RPC password is managed via a SopsSecret (argocd/bitcoin/bitcoin-knots/secrets/rpc-credentials.yaml)
+# which creates the bitcoin-knots-rpcpassword Secret expected by the chart.
+# secrets.create: false prevents the chart from generating/overwriting that Secret.
+secrets:
+  create: false
+
+# Bitcoin configuration
+bitcoin:
+  serverEnabled: 1
+  txindexEnabled: 1
+  dbCache: 4096
+  maxConnections: 125
+  rpcUser: bitcoin
+  rpcAllowIP: "0.0.0.0/0"
+  rpcBind: "0.0.0.0"
+  # Additional settings expected by the chart
+  printtoconsoleEnabled: 1
+  mempoolFullRbf: 1
+  mempoolReplacement: "fee,-optin"
+  reindexChainstate: 1
+  blockMaxSize: 3985000
+  blockMaxWeight: 3985000
+
+persistence:
+  enabled: true
+  storageClass: "microk8s-hostpath"
+  size: "700Gi"
+  annotations:
+    helm.sh/resource-policy: keep
+
+resources:
+  requests:
+    cpu: 1000m
+    memory: 4Gi
+  limits:
+    cpu: 4000m
+    memory: 8Gi
+
+# ClusterIP only (#1724). The LoadBalancer asked for a MetalLB pool that does not
+# exist, so it sat <pending> for 310 days and kept the Application Progressing;
+# assigning a real pool would have put RPC 8332 on the LAN. If Knots ever needs
+# inbound P2P, add a separate 8333-only LoadBalancer like bitcoin-core-p2p.
+# The chart renders ClusterIP as headless (clusterIP: None). clusterIP is
+# immutable, and this app uses a server-side diff, so the old LoadBalancer could
+# not even be compared (ComparisonError) until it was deleted by hand and Argo
+# recreated it (2026-11-06). A Replace/Force sync option does NOT help: it acts
+# at sync time, and the failing step is the diff. See
+# docs/operations/incident-2026-11-06-bitcoin-knots-service-comparison-error.md
+service:
+  type: ClusterIP
+  ports:
+    p2p: 8333
+    rpc: 8332
+  annotations: {}
+
+securityContext:
+  readOnlyRootFilesystem: false
+  runAsNonRoot: true
+  runAsUser: 1000
+  runAsGroup: 1000
+  allowPrivilegeEscalation: false
+  seccompProfile:
+    type: RuntimeDefault
+
+exporter:
+  enabled: true
+
+commonLabels:
+  app.kubernetes.io/instance: bitcoin-knots
+  app.kubernetes.io/name: bitcoin-knots

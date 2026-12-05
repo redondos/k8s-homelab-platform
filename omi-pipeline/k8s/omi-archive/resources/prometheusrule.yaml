@@ -1,0 +1,57 @@
+# omi B2 archive alerts (docs/services/omi.md, "Archive"). The jobs are
+# short-lived, so both read kube-state-metrics' last successful run.
+apiVersion: monitoring.coreos.com/v1
+kind: PrometheusRule
+metadata:
+  name: omi-archive
+  namespace: omi
+  labels:
+    release: prometheus
+    app.kubernetes.io/name: omi-archiver
+    app.kubernetes.io/part-of: omi
+spec:
+  groups:
+    - name: omi.archive
+      rules:
+        # Hourly; three missed runs.
+        - alert: OmiArchiveStale
+          expr: |
+            (
+              time() - max by (namespace, cronjob) (
+                kube_cronjob_status_last_successful_time{namespace="omi", cronjob="omi-archiver"} > 0
+                  or
+                kube_cronjob_created{namespace="omi", cronjob="omi-archiver"}
+              )
+            ) > 3 * 3600 + 900
+              or
+            absent(kube_cronjob_created{namespace="omi", cronjob="omi-archiver"})
+          for: 10m
+          labels:
+            severity: warning
+            category: data-integrity
+          annotations:
+            summary: "Omi archiver has not completed a run in over 3 h"
+            description: |
+              `omi/omi-archiver` has not uploaded to B2 bucket homelab-omi for three runs, or the CronJob is gone. Audio and transcripts are safe on the NAS but not archived off-site. Its log names the failure (counts only): `kubectl -n omi logs -l app.kubernetes.io/name=omi-archiver --tail=5`. A `b2_error` means B2 or the key (`authorize: 401` = key revoked; "key holds" = a key with read or delete was put in secret/omi-archive-b2). Run one by hand: `kubectl -n omi create job --from=cronjob/omi-archiver omi-archiver-manual`.
+            runbook: "docs/services/omi.md"
+        # Daily; one missed day plus slack.
+        - alert: OmiArchiveVerifyFailed
+          expr: |
+            (
+              time() - max by (namespace, cronjob) (
+                kube_cronjob_status_last_successful_time{namespace="omi", cronjob="omi-archive-verify"} > 0
+                  or
+                kube_cronjob_created{namespace="omi", cronjob="omi-archive-verify"}
+              )
+            ) > 26 * 3600
+              or
+            absent(kube_cronjob_created{namespace="omi", cronjob="omi-archive-verify"})
+          for: 10m
+          labels:
+            severity: warning
+            category: data-integrity
+          annotations:
+            summary: "Omi archive verification has not passed in over a day"
+            description: |
+              The daily `omi/omi-archive-verify` Job found the bucket and the archive records disagree, or it could not run. Its last log line counts each problem class: `kubectl -n omi logs -l app.kubernetes.io/name=omi-archive-verify --tail=3`. `hide_or_extra_version` or `missing_or_changed_object` means something other than the archiver wrote to the bucket (B2 keeps the earlier version: nothing is lost until a key with deleteFiles removes it). `unarchived_*` means the archiver is behind (see OmiArchiveStale). Do not open omi content to investigate; the counts and the records' object names are enough.
+            runbook: "docs/services/omi.md"

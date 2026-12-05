@@ -1,0 +1,80 @@
+# led-visualsgen — default values. Override per-environment in values/microk8s.yaml.
+
+# Built from ~/src/projects/visuals/ledwall (private repo example/ledwall,
+# `podman build --platform linux/amd64 -f visualsgen/Dockerfile .` from the
+# repo root: the image needs ledwall/ and fx/ too) and pushed to the private
+# registry; there is no public image. The image includes visualsgen/ui.html
+# for the / route. Keep the tag in sync with values/microk8s.yaml and with
+# ledwall's README.md "Server (led-visualsgen)".
+image:
+  repository: docker.example.home/led-visualsgen
+  tag: "0.34.3"
+  pullPolicy: IfNotPresent
+
+# Single HTTP port, used identically by the container, the Service and the
+# MetalLB LoadBalancer, so the panel's URL and the in-cluster URL differ only
+# in host: http://led-visualsgen.visuals.svc.cluster.local:8080 vs
+# http://<loadBalancerIP>:8080.
+port: 8080
+
+service:
+  type: LoadBalancer
+  port: 8080
+  # Preserves the panel's real source IP so the visuals GNP can admit it by
+  # net. Only rendered for type LoadBalancer.
+  externalTrafficPolicy: Local
+  # MetalLB pins the VIP from this annotation (docs/infrastructure/metallb.md).
+  # `spec.loadBalancerIP` is deprecated upstream; the annotation is the
+  # supported mechanism and the one the docs prescribe. The panel hardcodes
+  # this address, so it must never float.
+  loadBalancerIPs: ""
+  annotations: {}
+
+# Human-facing hostname for the web UI. Off by default; the environment values
+# turn it on with concrete hosts. The boards NEVER use this route (see
+# templates/ingress.yaml for the three-door audience model).
+ingress:
+  enabled: false
+  className: public
+  hosts: []
+  annotations: {}
+
+# m4/ (<=700KB) and s3/ (<=3MB) GIFs, each with its metadata and device-report sidecars.
+# 100Mi dwarfs a working set now ~3.7MB; it exists so a pod restart does not blank either panel.
+persistence:
+  storageClass: nfs
+  size: 100Mi
+
+resources:
+  requests:
+    cpu: 100m
+    memory: 128Mi
+  limits:
+    cpu: "1"
+    memory: 512Mi
+
+podSecurityContext:
+  runAsNonRoot: true
+  runAsUser: 65532
+  runAsGroup: 65532
+  # NFS ignores fsGroup ownership for the provisioner's 0777 subdirs, but it
+  # costs nothing and keeps the pod correct on any other storage class.
+  fsGroup: 65532
+  seccompProfile:
+    type: RuntimeDefault
+
+containerSecurityContext:
+  allowPrivilegeEscalation: false
+  # The process writes only to /data (the PVC): no temp files elsewhere, and
+  # PYTHONDONTWRITEBYTECODE stops CPython touching /app.
+  readOnlyRootFilesystem: true
+  capabilities:
+    drop: [ALL]
+
+# Extra env for the container (list of name/value). DATA_DIR/PORT/HOST are set
+# by the template itself.
+env: []
+
+# Pod template annotations. values/microk8s.yaml uses this for the Multus
+# ipvlan leg onto the boards' WiFi (see the comment there).
+podAnnotations: {}

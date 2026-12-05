@@ -1,0 +1,6 @@
+name: pushgateway
+namespace: observability
+helmRepo: https://prometheus-community.github.io/helm-charts
+chart: prometheus-pushgateway
+version: 3.11.2
+valuesPath: argocd/observability/pushgateway/values/microk8s.yaml

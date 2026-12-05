@@ -1,0 +1,15 @@
+# Namespace for the Omi pendant pipeline (docs/services/omi.md). Recordings and
+# transcripts are in the journal privacy tier. Nothing here needs more than
+# the restricted Pod Security profile, so it is enforced, not just audited.
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: omi
+  annotations:
+    argocd.argoproj.io/sync-wave: "-2"
+  labels:
+    name: omi
+    pod-security.kubernetes.io/enforce: restricted
+    pod-security.kubernetes.io/enforce-version: latest
+    pod-security.kubernetes.io/audit: restricted
+    pod-security.kubernetes.io/warn: restricted

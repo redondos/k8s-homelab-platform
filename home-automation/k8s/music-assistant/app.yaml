@@ -1,0 +1,6 @@
+name: music-assistant
+namespace: home-assistant
+helmRepo: https://bdclark.github.io/helm-charts
+chart: music-assistant
+version: 0.5.3
+valuesPath: argocd/home-assistant/music-assistant/values/microk8s.yaml

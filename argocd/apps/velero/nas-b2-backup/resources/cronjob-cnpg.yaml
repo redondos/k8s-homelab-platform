@@ -1,0 +1,180 @@
+# Off-site copy of the CNPG barman backups (MinIO bucket cnpg-backups) to B2.
+#
+# All six CNPG clusters archive base backups + WAL to MinIO only, their PGDATA
+# is hostpath (refused by velero's node-agent), MinIO's volume is excluded from
+# velero (backup-volumes-excludes: export), and the NAS pushes nothing to B2.
+# Until this job no database had an off-site copy
+# (docs/operations/incident-2026-11-06-cnpg-backups-never-offsite.md, #1607).
+#
+# HOW: restic reads MinIO's on-disk bucket straight off its NFS PV, read-only
+# (xl single-drive format: <bucket>/<object>/xl.meta + part files), plus the
+# bucket metadata under .minio.sys/buckets/. Barman objects are written once and
+# never modified, so a file-level copy taken while MinIO runs is consistent for
+# every completed object. B2 key: Secret cnpg-b2-key (../secrets/b2-key-cnpg.yaml),
+# limited to name prefix cnpg-backups/, no deleteFiles. Restore = `restic restore` into a dir and serve it
+# with `minio server` (b2-offsite-backup.md -> "Restoring CNPG backups", #1860).
+#
+# WHY A SEPARATE JOB AND REPO, not a third leg of nas-b2-backup: the first seed
+# is ~146 GiB and may take more than one night. In nas-b2-backup it would hold
+# up the NAS-tree backup and its forget/check behind it; in the same repo, its
+# backup lock would make that job's exclusive prune fail. Own repo, own lock.
+#
+# EXCLUDED, deliberately (owner decides whether to delete them from MinIO):
+#   media/psql/psql/   715 GiB, the pre-2026-08-17 lineage the current media
+#                     cluster was recovered FROM (serverName psql-v2 now). Frozen,
+#                     never pruned (barman retention only covers the live
+#                     serverName); the live lineage has its own base backups.
+#   yatai-system/     4.5 GiB, archive of a cluster that no longer exists.
+#
+# Schedule 09:00 UTC: after nas-b2-backup (05:00, ~2.5 h) and the velero daily
+# (02:00, done by ~08:30); the 11 h deadline ends before the 21:00 CNPG base
+# backups. An interrupted seed resumes: restic writes its index while it
+# uploads, so the next run dedups against what already reached B2.
+apiVersion: batch/v1
+kind: CronJob
+metadata:
+  name: cnpg-b2-backup
+  namespace: velero
+  labels:
+    app.kubernetes.io/name: cnpg-b2-backup
+    app.kubernetes.io/component: cloud-backup
+    app.kubernetes.io/part-of: velero
+spec:
+  schedule: "0 9 * * *"
+  successfulJobsHistoryLimit: 3
+  failedJobsHistoryLimit: 3
+  concurrencyPolicy: Forbid
+  jobTemplate:
+    spec:
+      activeDeadlineSeconds: 39600
+      # No retries (#1916). A killed run leaves its exclusive restic lock
+      # behind, minutes old; an in-pod restart or a fresh pod (new hostname)
+      # cannot prove it stale, so every retry fails "already locked" and only
+      # burns attempts (2026-11-09 OOM). The next scheduled run's `restic
+      # unlock` clears it (lock then > 30 min old). Transient B2 errors are
+      # retried inside restic itself.
+      backoffLimit: 0
+      template:
+        metadata:
+          labels:
+            app.kubernetes.io/name: cnpg-b2-backup
+            app.kubernetes.io/component: cloud-backup
+            app.kubernetes.io/part-of: velero
+        spec:
+          securityContext:
+            runAsNonRoot: true
+            # MinIO's files are 1000:1000 on the NFS export.
+            runAsUser: 1000
+            runAsGroup: 1000
+            fsGroup: 1000
+          restartPolicy: Never
+          containers:
+            - name: restic
+              image: docker.io/restic/restic:0.17.3
+              command: ["/bin/sh", "-c"]
+              args:
+                - |
+                  set -e
+
+                  echo "=== MinIO cnpg-backups → B2 $(date -u +%Y-%m-%dT%H:%M:%SZ) ==="
+                  echo "  Repository: ${RESTIC_REPOSITORY}"
+                  # Fail loudly if the PV path moved (a recreated MinIO PVC
+                  # gets a new pvc-<uid> directory): an empty mount would
+                  # otherwise snapshot nothing and exit 0.
+                  test -f /minio/.minio.sys/format.json
+                  test -d /minio/cnpg-backups/media/psql/psql-v2
+
+                  # Init only when restic says the repo does not exist (exit 10).
+                  # The old probe ran `restic snapshots`, which takes a lock, and treated
+                  # ANY failure as "no repo". A stale exclusive lock (exit 11) therefore
+                  # ran `restic init`, which refused and failed the Job under `set -e`
+                  # before Step 2's unlock (2026-11-08,
+                  # docs/operations/incident-2026-11-08-nas-b2-check-evicted.md).
+                  rc=0; restic --no-lock cat config >/dev/null || rc=$?
+                  if [ "$rc" -eq 10 ]; then
+                    echo "  Initializing new repository..."; restic init
+                  elif [ "$rc" -ne 0 ]; then
+                    echo "  Repository probe failed (restic exit $rc)"; exit "$rc"
+                  fi
+                  # Restic never ignores a stale lock by itself; a pod killed mid-run
+                  # (eviction, OOM) blocks every later run until it is removed. Plain
+                  # `unlock` removes only stale locks (>30 min without refresh; live
+                  # runs refresh every 5 min), so it cannot break a concurrent run.
+                  restic unlock
+
+                  echo "Step 1: Backup cnpg-backups + bucket metadata..."
+                  restic backup \
+                    --verbose \
+                    --host cnpg-backups \
+                    --exclude='/minio/cnpg-backups/media/psql/psql' \
+                    --exclude='/minio/cnpg-backups/yatai-system' \
+                    /minio/cnpg-backups /minio/.minio.sys/buckets/cnpg-backups
+
+                  # Same reasoning as nas-b2-backup: a pod killed mid-run
+                  # leaves a stale lock; concurrencyPolicy Forbid means no
+                  # live lock of ours exists here.
+                  echo "Step 2: Clear stale locks, prune old snapshots..."
+                  restic unlock
+                  restic forget \
+                    --prune \
+                    --group-by paths \
+                    --keep-daily   7 \
+                    --keep-weekly  4 \
+                    --keep-monthly 3
+
+                  echo "Step 3: Verify metadata integrity..."
+                  restic check
+
+                  echo "=== Backup complete ==="
+              env:
+                - name: RESTIC_REPOSITORY
+                  value: "b2:homelab-backups:/cnpg-backups"
+                - name: RESTIC_CACHE_DIR
+                  value: /var/cache/restic
+                - name: B2_ACCOUNT_ID
+                  valueFrom:
+                    secretKeyRef:
+                      name: cnpg-b2-key
+                      key: B2_ACCOUNT_ID
+                - name: B2_ACCOUNT_KEY
+                  valueFrom:
+                    secretKeyRef:
+                      name: cnpg-b2-key
+                      key: B2_ACCOUNT_KEY
+                - name: RESTIC_PASSWORD
+                  valueFrom:
+                    secretKeyRef:
+                      name: nas-b2-restic-credentials
+                      key: RESTIC_PASSWORD
+              volumeMounts:
+                - name: minio-data
+                  mountPath: /minio
+                  readOnly: true
+                - name: restic-cache
+                  mountPath: /var/cache/restic
+              securityContext:
+                allowPrivilegeEscalation: false
+                readOnlyRootFilesystem: false
+                capabilities:
+                  drop:
+                    - ALL
+              resources:
+                requests:
+                  cpu: 200m
+                  memory: 512Mi
+                limits:
+                  cpu: "2"
+                  memory: 2Gi
+          volumes:
+            # MinIO's PV (minio/minio, nfs class), read-only. The directory
+            # name carries the PV name; if MinIO's PVC is ever recreated,
+            # update it here (the guard above fails the job until then).
+            - name: minio-data
+              nfs:
+                server: 192.0.2.4
+                path: /volume1/data/microk8s/nfs-provisioner/minio-minio-pvc-6eb301aa-b417-4550-a51b-f87ba6379b00
+                readOnly: true
+            - name: restic-cache
+              emptyDir:
+                # 12Gi: restic check doubles the cache at peak (see cronjob.yaml).
+                sizeLimit: 12Gi

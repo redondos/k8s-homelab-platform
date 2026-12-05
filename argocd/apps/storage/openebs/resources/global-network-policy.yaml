@@ -1,0 +1,126 @@
+---
+# Storage Namespace Network Policies (Calico GlobalNetworkPolicy)
+#
+# Traffic model:
+#   - OpenEBS LVM LocalPV runs a CSI controller (Deployment) and a CSI
+#     node plugin (DaemonSet) in the storage namespace.
+#   - The controller watches PVC/PV resources via the Kubernetes API and
+#     manages LVM volume lifecycle. The node plugin registers with
+#     kubelet's CSI socket and handles volume attach/mount/unmount.
+#   - All storage operations are local (LVM on the node's disks). No
+#     external internet access is required.
+#   - Prometheus may scrape CSI driver metrics.
+#
+# Apply after PR merge:
+#   kubectl apply -f argocd/storage/openebs/resources/global-network-policy.yaml
+
+# Policy 0: Allow egress to Kubernetes API server (must precede deny-private)
+# Both the CSI controller and node plugin need the kube API:
+#   - controller: watches PVCs, creates/updates PVs, leader election
+#   - node: registers the CSI driver, updates VolumeAttachment status
+apiVersion: crd.projectcalico.org/v1
+kind: GlobalNetworkPolicy
+metadata:
+  name: storage-allow-kube-api
+spec:
+  namespaceSelector: kubernetes.io/metadata.name == 'storage'
+  order: 40
+  types:
+    - Egress
+  egress:
+    - action: Allow
+      protocol: TCP
+      destination:
+        nets:
+          - 198.51.100.3/32
+        ports:
+          - 16443
+---
+# Policy A: Deny all TCP egress to private networks (defense-in-depth)
+# OpenEBS LVM only needs the Kubernetes API and DNS. It must not have
+# lateral access to application workloads. The CSI node plugin
+# communicates with kubelet via a Unix socket (not network), so no
+# network-level kubelet port is needed.
+apiVersion: crd.projectcalico.org/v1
+kind: GlobalNetworkPolicy
+metadata:
+  name: storage-deny-private
+spec:
+  namespaceSelector: kubernetes.io/metadata.name == 'storage'
+  order: 50
+  types:
+    - Egress
+  egress:
+    - action: Deny
+      protocol: TCP
+      destination:
+        nets:
+          - 10.0.0.0/8
+          - 172.16.0.0/12
+          - 192.168.0.0/16
+        notPorts:
+          - 53
+---
+# Policy B: Deny all external egress (OpenEBS LVM has no reason to
+# reach the internet - all storage operations are local LVM commands)
+apiVersion: crd.projectcalico.org/v1
+kind: GlobalNetworkPolicy
+metadata:
+  name: storage-deny-external
+spec:
+  namespaceSelector: kubernetes.io/metadata.name == 'storage'
+  order: 60
+  types:
+    - Egress
+  egress:
+    - action: Deny
+      protocol: TCP
+      destination:
+        notNets:
+          - 10.0.0.0/8
+          - 172.16.0.0/12
+          - 192.168.0.0/16
+---
+# Policy C: Allowlist for approved traffic
+#
+# Egress:
+#   - DNS (kube-dns via UDP)
+#
+# Ingress:
+#   - Prometheus metrics scraping from observability namespace
+#     (controller-runtime metrics port)
+#   - Intra-namespace communication between controller and node plugin
+#     (liveness probes and internal gRPC between CSI components)
+apiVersion: crd.projectcalico.org/v1
+kind: GlobalNetworkPolicy
+metadata:
+  name: storage-allow
+spec:
+  namespaceSelector: kubernetes.io/metadata.name == 'storage'
+  order: 100
+  types:
+    - Egress
+    - Ingress
+  egress:
+    # DNS resolution
+    - action: Allow
+      protocol: UDP
+      destination:
+        selector: k8s-app == 'kube-dns'
+        namespaceSelector: kubernetes.io/metadata.name == 'kube-system'
+        ports:
+          - 53
+  ingress:
+    # Prometheus metrics scraping
+    - action: Allow
+      protocol: TCP
+      source:
+        namespaceSelector: kubernetes.io/metadata.name == 'observability'
+      destination:
+        ports:
+          - 9500
+    # Intra-namespace communication (controller <-> node plugin gRPC)
+    - action: Allow
+      protocol: TCP
+      source:
+        namespaceSelector: kubernetes.io/metadata.name == 'storage'

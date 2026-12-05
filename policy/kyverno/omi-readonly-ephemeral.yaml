@@ -1,0 +1,43 @@
+# The ephemeral-container half of omi-readonly (kubectl debug). A
+# subresource match cannot be background-scanned, so it is a separate
+# admission-only policy, as icloud-drive-readonly-ephemeral is (#1251, #1439).
+apiVersion: policies.kyverno.io/v1
+kind: ValidatingPolicy
+metadata:
+  name: omi-readonly-ephemeral
+  annotations:
+    policies.kyverno.io/title: Omi Transcripts Mount Read-Only (ephemeral containers)
+    policies.kyverno.io/category: Pod Security
+    policies.kyverno.io/severity: high
+    policies.kyverno.io/description: >-
+      The ephemeral-container half of omi-readonly, matching Pod and
+      Pod/ephemeralcontainers. The kubelet already forces ro on every mount
+      of a volume whose PVC source is readOnly: true; this rule is
+      admission-time defense in depth.
+spec:
+  validationActions: [Deny]
+  failurePolicy: Fail
+  evaluation:
+    background:
+      enabled: false
+  matchConstraints:
+    namespaceSelector:
+      matchExpressions:
+        - key: kubernetes.io/metadata.name
+          operator: In
+          values: [agent-reader]
+    resourceRules:
+      - apiGroups: [""]
+        apiVersions: [v1]
+        operations: [CREATE, UPDATE]
+        resources: [pods, pods/ephemeralcontainers]
+  variables:
+    - name: omiVolumes
+      expression: >-
+        object.spec.?volumes.orValue([]).filter(v,
+          v.?persistentVolumeClaim.?claimName.orValue('') == 'omi-readonly').map(v, v.name)
+  validations:
+    - expression: >-
+        object.spec.?ephemeralContainers.orValue([]).all(c, c.?volumeMounts.orValue([]).all(m,
+          !(m.name in variables.omiVolumes) || m.?readOnly.orValue(false) == true))
+      message: "Every mount of the omi-readonly volume must be readOnly: true in agent-reader (ephemeralContainers)."

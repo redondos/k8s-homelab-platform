@@ -1,0 +1,60 @@
+apiVersion: argoproj.io/v1alpha1
+kind: ApplicationSet
+metadata:
+  name: apps-from-local-charts
+  namespace: argocd
+spec:
+  syncPolicy:
+    preserveResourcesOnDeletion: true
+  generators:
+    - matrix:
+        generators:
+          - git:
+              repoURL: git@github.com:homelab/homelab.git
+              revision: main
+              files:
+                - path: argocd/*/*/app.yaml
+          - list:
+              elements:
+                - env: microk8s
+                # - env: prod
+      # Only consume app.yamls that do NOT declare an upstream helmRepo.
+      # Companion ApplicationSet `apps-from-helm` handles app.yamls that do.
+      # See applicationset.yaml for rationale.
+      selector:
+        matchExpressions:
+          - key: helmRepo
+            operator: DoesNotExist
+  template:
+    metadata:
+      name: "{{name}}"
+      annotations:
+        argocd.argoproj.io/sync-options: CreateNamespace=true
+      labels:
+        namespace-tag: "{{namespace}}"
+        app.kubernetes.io/part-of: "{{namespace}}"
+    spec:
+      project: default
+      # Use multi-source mode so `valueFiles` can reference the repo-root-
+      # absolute paths declared by app.yamls (e.g. argocd/foo/bar/values/...)
+      # via the `$values` ref source, matching the apps-from-helm convention.
+      # Single-source mode would resolve valueFiles relative to source.path
+      # and double the prefix.
+      sources:
+        - repoURL: git@github.com:homelab/homelab.git
+          path: "{{chartPath}}"
+          targetRevision: main
+          helm:
+            releaseName: "{{name}}"
+            valueFiles:
+              - "$values/{{valuesPath}}"
+        - ref: values
+          repoURL: git@github.com:homelab/homelab.git
+          targetRevision: main
+      destination:
+        server: https://kubernetes.default.svc
+        namespace: "{{namespace}}"
+      syncPolicy:
+        automated: { prune: true, selfHeal: true }
+        syncOptions:
+          - CreateNamespace=true

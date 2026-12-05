@@ -1,0 +1,56 @@
+# Expected results, one row per policy and outcome. Converted from the
+# legacy per-rule suite (#2077): a resource that failed any legacy rule
+# fails the policy; otherwise it passes if any rule passed, else skips.
+# A resource a legacy rule skipped only because a precondition or
+# foreach list was empty is evaluated and allowed by the CEL policy, so
+# it now reads pass: the admission outcome is the same.
+apiVersion: cli.kyverno.io/v1alpha1
+kind: Test
+metadata:
+  name: omi-nfs-guard-tests
+policies:
+- ../omi-nfs-guard.yaml
+resources:
+- resource.yaml
+results:
+- isValidatingPolicy: true
+  policy: omi-nfs-guard
+  kind: PersistentVolume
+  resources:
+  - omi-reader-other-claim
+  - omi-reader-other-ns
+  - omi-reader-rwx
+  - omi-unbound
+  - pv-data-root
+  - pv-dot-segments
+  - pv-share-parent
+  result: fail
+- isValidatingPolicy: true
+  policy: omi-nfs-guard
+  kind: PersistentVolume
+  resources:
+  - omi-reader-reader-agent
+  - omi-writer
+  - pv-hostpath
+  - pv-nfs-provisioner
+  - pv-sibling-prefix
+  result: pass
+- isValidatingPolicy: true
+  policy: omi-nfs-guard-pods
+  kind: Pod
+  resources:
+  - pod-inline-double-slash
+  - pod-inline-microk8s
+  - pod-inline-omi
+  - pod-inline-omi-in-omi-ns
+  - pod-inline-parent
+  - pod-share-root-other-ns
+  result: fail
+- isValidatingPolicy: true
+  policy: omi-nfs-guard-pods
+  kind: Pod
+  resources:
+  - pod-backups-other-ns
+  - pod-inline-data-share
+  - pod-no-nfs
+  result: pass

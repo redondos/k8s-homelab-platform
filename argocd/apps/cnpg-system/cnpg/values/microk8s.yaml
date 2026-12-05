@@ -1,0 +1,32 @@
+priorityClassName: database
+
+# Operator configuration (ConfigMap cnpg-controller-manager-config).
+# An operator upgrade replaces the instance manager in every Cluster, and by
+# default CNPG rolls all of them at once. Here that is six single-instance
+# databases restarting in the same minute: a k8s-dqlite write burst of the
+# 2026-10-20 shape (incident-2026-10-20-requests-rollout-dqlite-stall.md)
+# plus every *arr/n8n/langfuse/buzz/onecli/HA client reconnecting together.
+# CLUSTERS_ROLLOUT_DELAY spaces the per-Cluster rollouts 5 min apart
+# (~25 min for all six). See docs/infrastructure/cnpg.md -> "Operator upgrades".
+config:
+  data:
+    CLUSTERS_ROLLOUT_DELAY: "300"
+
+# RuntimeDefault allows all Kubernetes API I/O and PostgreSQL cluster management
+# syscalls. The CNPG operator does not use mount, ptrace, or kernel modules.
+podSecurityContext:
+  seccompProfile:
+    type: RuntimeDefault
+
+containerSecurityContext:
+  allowPrivilegeEscalation: false
+  capabilities:
+    drop:
+      - ALL
+
+resources:
+  requests:
+    cpu: 100m
+    memory: 256Mi
+  limits:
+    memory: 1Gi

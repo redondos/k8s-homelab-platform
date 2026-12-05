@@ -1,0 +1,143 @@
+# Test resources for add-job-ttl ClusterPolicy.
+# Six edge cases that together cover the full decision matrix for the
+# add-ttl-to-one-shot-jobs mutate rule.
+---
+# Case 1: nil ownerReferences (typical Helm hook Job).
+# No ownerReferences field at all — the pre-#547 JMESPath would crash here.
+# Expected: mutated, ttlSecondsAfterFinished=86400 added.
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: helm-hook-no-owner
+  namespace: default
+  labels:
+    app: test
+spec:
+  template:
+    spec:
+      containers:
+        - name: hook
+          image: busybox:1.36
+          command: ["/bin/sh", "-c", "exit 0"]
+      restartPolicy: Never
+---
+# Case 2: ownerReferences present but empty array (different from nil).
+# Expected: mutated, ttlSecondsAfterFinished=86400 added.
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: empty-owner-array
+  namespace: default
+  ownerReferences: []
+  labels:
+    app: test
+spec:
+  template:
+    spec:
+      containers:
+        - name: hook
+          image: busybox:1.36
+          command: ["/bin/sh", "-c", "exit 0"]
+      restartPolicy: Never
+---
+# Case 3: owned by a Deployment (not a CronJob).
+# Expected: mutated, ttlSecondsAfterFinished=86400 added.
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: deployment-owned
+  namespace: default
+  ownerReferences:
+    - apiVersion: apps/v1
+      kind: Deployment
+      name: my-app
+      uid: "00000000-0000-0000-0000-000000000001"
+      controller: true
+      blockOwnerDeletion: true
+  labels:
+    app: test
+spec:
+  template:
+    spec:
+      containers:
+        - name: worker
+          image: busybox:1.36
+          command: ["/bin/sh", "-c", "exit 0"]
+      restartPolicy: Never
+---
+# Case 4: owned by a CronJob — rule must skip (CronJob manages lifecycle).
+# Expected: skipped by precondition.
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: cronjob-owned
+  namespace: default
+  ownerReferences:
+    - apiVersion: batch/v1
+      kind: CronJob
+      name: my-cronjob
+      uid: "00000000-0000-0000-0000-000000000002"
+      controller: true
+      blockOwnerDeletion: true
+  labels:
+    app: test
+spec:
+  template:
+    spec:
+      containers:
+        - name: worker
+          image: busybox:1.36
+          command: ["/bin/sh", "-c", "exit 0"]
+      restartPolicy: Never
+---
+# Case 5: dual-owned by both a CronJob and a Deployment.
+# The CronJob owner is present, so the rule must skip.
+# Expected: skipped by precondition.
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: dual-owner
+  namespace: default
+  ownerReferences:
+    - apiVersion: batch/v1
+      kind: CronJob
+      name: my-cronjob
+      uid: "00000000-0000-0000-0000-000000000002"
+      controller: true
+      blockOwnerDeletion: true
+    - apiVersion: apps/v1
+      kind: Deployment
+      name: my-app
+      uid: "00000000-0000-0000-0000-000000000001"
+      controller: false
+      blockOwnerDeletion: true
+  labels:
+    app: test
+spec:
+  template:
+    spec:
+      containers:
+        - name: worker
+          image: busybox:1.36
+          command: ["/bin/sh", "-c", "exit 0"]
+      restartPolicy: Never
+---
+# Case 6: caller already set an explicit ttlSecondsAfterFinished.
+# The +(ttlSecondsAfterFinished) anchor must NOT overwrite the caller's value.
+# Expected: skipped by anchor (no mutation applied, existing value preserved).
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: explicit-ttl-job
+  namespace: default
+  labels:
+    app: test
+spec:
+  ttlSecondsAfterFinished: 3600
+  template:
+    spec:
+      containers:
+        - name: worker
+          image: busybox:1.36
+          command: ["/bin/sh", "-c", "exit 0"]
+      restartPolicy: Never

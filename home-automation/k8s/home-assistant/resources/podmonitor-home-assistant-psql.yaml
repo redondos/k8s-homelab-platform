@@ -1,0 +1,46 @@
+# Prometheus scrape target for the home-assistant-psql CNPG exporter (:9187).
+#
+# This exists because CNPG's OWN PodMonitor is never scraped. `enablePodMonitor:
+# true` on the Cluster makes CNPG create `PodMonitor/home-assistant-psql`, but Prometheus in
+# this cluster selects `podMonitorSelector: {matchLabels: {release: prometheus}}`
+# and CNPG cannot put a label on the object it generates — `spec.inheritedMetadata`
+# covers pods and PVCs only, and upstream closed the `podMonitorLabels` request
+# (cloudnative-pg#4435 / #4438) because it is DEPRECATING the native PodMonitor
+# integration outright. Measured 2026-08-14: none of the five CNPG PodMonitors in
+# this cluster carried the label, so `cnpg_*` metrics were collected nowhere.
+#
+# Hand-written rather than the alternatives, on purpose:
+#   - relaxing Prometheus' selector to `{}` would silently start scraping every
+#     PodMonitor anyone adds anywhere, which is a monitoring policy change
+#     disguised as a bug fix;
+#   - a kyverno mutate policy adding the label to all PodMonitors has the same
+#     uncontrolled reach, plus it fights ArgoCD over generated objects.
+# An explicit object per cluster is also where CNPG's deprecation lands us anyway.
+#
+# CNPG's generated PodMonitor is left in place and stays inert (unselected), so
+# there is exactly one scrape of these pods, not two.
+#
+# Why these metrics are worth collecting here: `cnpg_collector_first_recoverability_point`
+# and `cnpg_collector_last_available_backup_timestamp` are the only signals that
+# catch the failure this estate has now hit twice — a cluster reporting Healthy
+# while having no restorable copy (onecli: WAL archiving blocked by a missing MinIO
+# ingress rule; buzz: no base backup at all). An alert on backup staleness is the
+# obvious follow-up and is deliberately NOT bundled into this change.
+apiVersion: monitoring.coreos.com/v1
+kind: PodMonitor
+metadata:
+  name: home-assistant-psql-scrape
+  namespace: home-assistant
+  labels:
+    # The label Prometheus selects on. This is the entire point of the file.
+    release: prometheus
+    app.kubernetes.io/part-of: cnpg
+spec:
+  selector:
+    matchLabels:
+      cnpg.io/cluster: home-assistant-psql
+      cnpg.io/podRole: instance
+  podMetricsEndpoints:
+    # Port NAME, matching the container's `metrics` port (9187), exactly as
+    # CNPG's own generated PodMonitor does.
+    - port: metrics

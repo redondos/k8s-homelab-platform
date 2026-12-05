@@ -1,0 +1,63 @@
+---
+# Loki ruler rules — Velero/kopia repositories that cannot be opened (#1112).
+#
+# Delivered by the `loki-sc-rules` sidecar from the `loki_rule` label (see
+# loki-rules-hermes.yaml and argocd/observability/loki/values/microk8s.yaml).
+#
+# WHY A LOG ALERT. When kopia cannot open a repository, every client of that
+# repo fails: PodVolumeBackups, backup deletions, and maintenance. Velero
+# reports none of it. `BackupRepository` stays `Ready` (velero updates it only
+# when maintenance runs), the PVB failures fold into the daily
+# `PartiallyFailed` that is normal here, and no velero metric counts them.
+# The kopia library logs one `failed to open repository: …` line per attempt,
+# from whichever container made it (velero, node-agent, or a
+# `*-maintain-job-*` pod's `velero-repo-maintenance-container`).
+#
+# Replayed hourly against Loki on 2026-11-11, 40 days back (2026-10-02 on).
+# The expression returns a value in exactly two windows, both real:
+# - 10-13 11Z -> 10-14 06Z (17 of those hours): the `ai` repo, dead for 30 h
+#   (half-written index object in MinIO), fixed 10-14 05:19Z.
+# - 10-28 18Z -> 10-29 00Z: `hermes-b2` maintenance could not load an index
+#   blob from B2.
+# The isolated single lines on other days (10-03, 10-11, 10-31) never reach
+# 3 in 3 h.
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: loki-rules-velero
+  namespace: observability
+  labels:
+    loki_rule: "true"
+    app.kubernetes.io/part-of: observability
+data:
+  velero-repositories.yaml: |
+    groups:
+      - name: velero.repositories
+        interval: 1m
+        rules:
+          - alert: VeleroRepositoryCannotOpen
+            expr: |
+              sum by (namespace, container) (
+                count_over_time(
+                  {namespace="velero"} |= `failed to open repository`
+                  [3h]
+                )
+              ) >= 3
+            labels:
+              severity: critical
+              category: data-integrity
+            annotations:
+              summary: "Velero: {{ $value }} failed kopia repository opens from {{ $labels.container }} in the last 3h"
+              description: >-
+                kopia could not open a backup repository, so every backup,
+                deletion and maintenance run that uses it fails while its
+                BackupRepository still reads Ready. Find the repo and the
+                reason (count and fixed tokens; the lines name objects, not
+                user data):
+                `kubectl -n velero logs deploy/velero --since=3h | grep -c 'failed to open repository'`,
+                then `kubectl -n velero get backuprepositories` and the
+                PodVolumeBackups of the latest backup. `unable to load pack
+                indexes` with a 404 on GET is the 2026-10-13 shape (a
+                half-written object in the bucket); a GetBlob error on a
+                `*-b2-*` repo is the B2 side.
+              runbook: "docs/operations/velero-backup.md#a-repository-that-cannot-be-opened"

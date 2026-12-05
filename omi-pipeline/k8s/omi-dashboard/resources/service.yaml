@@ -1,0 +1,16 @@
+apiVersion: v1
+kind: Service
+metadata:
+  name: omi-dashboard
+  namespace: omi
+  labels:
+    app.kubernetes.io/name: omi-dashboard
+    app.kubernetes.io/part-of: omi
+spec:
+  selector:
+    app.kubernetes.io/name: omi-dashboard
+  ports:
+    - name: http
+      port: 8080
+      targetPort: http
+      protocol: TCP

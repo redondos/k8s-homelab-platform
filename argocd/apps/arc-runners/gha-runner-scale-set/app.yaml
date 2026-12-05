@@ -1,0 +1,6 @@
+name: gha-runner-scale-set
+namespace: arc-runners
+helmRepo: ghcr.io/actions/actions-runner-controller-charts
+chart: gha-runner-scale-set
+version: 0.15.1
+valuesPath: argocd/arc-runners/gha-runner-scale-set/values/microk8s.yaml

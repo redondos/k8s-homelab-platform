@@ -1,0 +1,45 @@
+---
+# NFS StorageClass that provisions volumes with `reclaimPolicy: Retain` - the
+# cluster DEFAULT class (#925, decided 2026-11-06).
+#
+# WHY A NEW CLASS
+#
+# The chart-created `nfs` class is `Delete` and cannot be changed: reclaimPolicy
+# is immutable on a StorageClass (see microk8s-hostpath-retain.yaml for the same
+# pattern). A new class is the only mechanism that works.
+#
+# WHY NFS IS THE DEFAULT
+#
+# The default is what a PVC gets when nobody chose a class. On NFS a misplaced
+# volume is at worst slow, and it is off-node, in Velero (fs-backup), and
+# cannot fill node1's root disk. Local classes fail silently instead:
+# hostpath is not in Velero and has no size enforcement, and the LVM VG behind
+# openebs-lvm-default has 0 free extents. fsync-heavy state (databases, SQLite,
+# chain data) should still opt in to microk8s-hostpath-retain explicitly.
+#
+# WHAT RETAIN MEANS HERE
+#
+# Deleting a PVC (by hand, by an ArgoCD prune) leaves the PV `Released` and
+# its directory on the NAS under /volume1/data/microk8s/nfs-provisioner.
+# Reclaim deliberately: delete the PV by name, then the directory. The
+# provisioner's delete path (and so archiveOnDelete) never runs for a Retain
+# PV; archiveOnDelete is set only so a PV later patched to Delete is archived
+# rather than purged, matching `nfs`.
+#
+# Same provisioner and export as `nfs` (the nfs-subdir provisioner reads
+# parameters per StorageClass, see restore-validation's nfs-scratch), so a PVC
+# can move between the two with no other change.
+apiVersion: storage.k8s.io/v1
+kind: StorageClass
+metadata:
+  name: nfs-retain
+  labels:
+    app.kubernetes.io/part-of: storage
+  annotations:
+    storageclass.kubernetes.io/is-default-class: "true"
+provisioner: nfs-provisioner
+reclaimPolicy: Retain
+volumeBindingMode: Immediate
+allowVolumeExpansion: true
+parameters:
+  archiveOnDelete: "true"

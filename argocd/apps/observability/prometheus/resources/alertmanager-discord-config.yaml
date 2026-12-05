@@ -1,0 +1,88 @@
+---
+# Discord alert delivery via the operator-native AlertmanagerConfig CRD.
+#
+# Replaces the reverted PR #166 raw-config approach. prometheus-operator's
+# raw-config `discordConfig` type has no `webhook_url_file` field (true on
+# operator main too — upstream #7159 open), so a mounted-secret raw config
+# is impossible. The CRD path instead takes the webhook URL via `apiURL`,
+# a SecretKeySelector the operator resolves at reconcile time — the secret
+# never appears in git or in alertmanager.yaml on disk.
+#
+# Selection: the Alertmanager CR's alertmanagerConfigSelector matches the
+# `alertmanagerConfig: discord` label (set in values/microk8s.yaml). No
+# alertmanagerConfigNamespaceSelector is set, so only AlertmanagerConfigs
+# in the Alertmanager's own namespace (observability) are selected.
+#
+# Routing: alertmanagerConfigMatcherStrategy is set to `None` in values so
+# the operator does NOT inject a `namespace="observability"` matcher onto
+# this CR's first-level route. Routing is purely severity-based across all
+# namespaces. The operator PREPENDS this CR's first-level route to the base
+# route tree (from alertmanager.config), ahead of `heartbeat` and `telegram`
+# (CRs are ordered by name), and forces its `continue` to true — verified in
+# the generated config, see docs/infrastructure/alerting.md → Routing merge.
+# The base config's two `severity → null` child routes were removed anyway.
+#
+# Secret dependency: Secret `alertmanager-discord-webhook` (key `url`) in
+# this namespace already exists (SopsSecret committed + materialized). The
+# operator reads it directly; it does NOT need to be mounted into the
+# Alertmanager pod for the CRD path.
+apiVersion: monitoring.coreos.com/v1alpha1
+kind: AlertmanagerConfig
+metadata:
+  name: discord
+  namespace: observability
+  labels:
+    alertmanagerConfig: discord
+spec:
+  route:
+    receiver: discord-warning
+    # Group by severity only — NOT alertname/namespace. A Discord webhook is
+    # per-route rate-limited (~5 req/2s); grouping by alertname+namespace
+    # turned a 168-alert backlog into 100+ tiny concurrent POSTs and Discord
+    # 429'd ~50% of them (Alertmanager gives up after 1 attempt — alerts
+    # dropped, not retried). With severity-only grouping the whole subtree
+    # collapses to at most 2 batched messages per cycle (1 warning, 1
+    # critical), well under the limit. Templates are bounded (cap the list)
+    # so the now-larger groups stay under Discord's 2000-char body limit.
+    groupBy: ['severity']
+    groupWait: 30s
+    groupInterval: 5m
+    repeatInterval: 12h
+    # Only severity in {critical,warning} enters this subtree; anything
+    # else falls back to the base config's root receiver ('null').
+    matchers:
+      - name: severity
+        matchType: =~
+        value: 'critical|warning'
+    routes:
+      - receiver: discord-critical
+        matchers:
+          - name: severity
+            matchType: '='
+            value: critical
+  receivers:
+    - name: discord-critical
+      discordConfigs:
+        - apiURL:
+            name: alertmanager-discord-webhook
+            key: url
+          sendResolved: true
+          title: '🚨 {{ .Status | toUpper }} · {{ len .Alerts }} critical alert(s)'
+          # Bounded: at most 6 alerts listed (only Alertmanager-safe template
+          # builtins: range index, lt, gt, len, with).
+          message: |
+            {{ range $i, $a := .Alerts }}{{ if lt $i 6 }}• **{{ $a.Labels.alertname }}**{{ with $a.Labels.namespace }} `{{ . }}`{{ end }}
+            {{ with $a.Annotations.summary }}  {{ . }}
+            {{ end }}{{ with $a.Annotations.runbook }}  📖 {{ . }}
+            {{ end }}{{ end }}{{ end }}{{ if gt (len .Alerts) 6 }}… showing first 6 of {{ len .Alerts }}{{ end }}
+    - name: discord-warning
+      discordConfigs:
+        - apiURL:
+            name: alertmanager-discord-webhook
+            key: url
+          sendResolved: true
+          title: '⚠️ {{ .Status | toUpper }} · {{ len .Alerts }} warning alert(s)'
+          # Bounded: at most 10 alerts listed.
+          message: |
+            {{ range $i, $a := .Alerts }}{{ if lt $i 10 }}• **{{ $a.Labels.alertname }}**{{ with $a.Labels.namespace }} `{{ . }}`{{ end }}{{ with $a.Annotations.summary }} — {{ . }}{{ end }}
+            {{ end }}{{ end }}{{ if gt (len .Alerts) 10 }}… showing first 10 of {{ len .Alerts }}{{ end }}

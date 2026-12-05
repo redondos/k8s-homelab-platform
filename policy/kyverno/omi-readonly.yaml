@@ -1,0 +1,65 @@
+# reader-agent (agent-reader) reads Omi pendant transcripts through the
+# omi-readonly PVC, pre-bound to the reader PV on the omi NAS directory
+# (docs/plans/omi-pendant-capture.md). The PV's [ReadOnlyMany] is only a
+# declaration; persistentVolumeClaim.readOnly: true is what makes the kubelet
+# mount it read-only, so this policy lands before the reader PV exists.
+# omi-nfs-guard pins the reader PV's claimRef to agent-reader/omi-readonly,
+# which is why matching on the claim name is enough.
+#
+# Unlike icloud-drive-readonly, the mount rules follow the volume, not a
+# mount name: any mount of a volume that claims omi-readonly must be
+# readOnly, whatever the volume is called.
+apiVersion: policies.kyverno.io/v1
+kind: ValidatingPolicy
+metadata:
+  name: omi-readonly
+  annotations:
+    policies.kyverno.io/title: Omi Transcripts Mount Read-Only
+    policies.kyverno.io/category: Pod Security
+    policies.kyverno.io/severity: high
+    policies.kyverno.io/description: >-
+      In agent-reader, any volume claiming the omi-readonly PVC must set
+      persistentVolumeClaim.readOnly: true, which the kubelet applies to
+      every mount of it. Every container and init container mount of such a
+      volume must also be readOnly, as defense in depth.
+spec:
+  validationActions: [Deny]
+  failurePolicy: Fail
+  # Same pod controllers as icloud-drive-readonly. Exclusions belong in
+  # matchConditions: an objectSelector or excludeResourceRules drops autogen.
+  autogen:
+    podControllers:
+      controllers: [deployments, statefulsets, daemonsets, replicasets, jobs, cronjobs]
+  evaluation:
+    background:
+      enabled: true
+  matchConstraints:
+    namespaceSelector:
+      matchExpressions:
+        - key: kubernetes.io/metadata.name
+          operator: In
+          values: [agent-reader]
+    resourceRules:
+      - apiGroups: [""]
+        apiVersions: [v1]
+        operations: [CREATE, UPDATE]
+        resources: [pods]
+  variables:
+    - name: omiVolumes
+      expression: >-
+        object.spec.?volumes.orValue([]).filter(v,
+          v.?persistentVolumeClaim.?claimName.orValue('') == 'omi-readonly').map(v, v.name)
+  validations:
+    - expression: >-
+        object.spec.?volumes.orValue([]).all(v,
+          v.?persistentVolumeClaim.?claimName.orValue('') != 'omi-readonly' ||
+          v.persistentVolumeClaim.?readOnly.orValue(false) == true)
+      message: "Any volume claiming omi-readonly in agent-reader must set persistentVolumeClaim.readOnly: true."
+    - expression: >-
+        object.spec.containers.all(c, c.?volumeMounts.orValue([]).all(m,
+          !(m.name in variables.omiVolumes) || m.?readOnly.orValue(false) == true))
+      message: "Every mount of the omi-readonly volume must be readOnly: true in agent-reader."
+    - expression: >-
+        object.spec.?initContainers.orValue([]).all(c, c.?volumeMounts.orValue([]).all(m,
+          !(m.name in variables.omiVolumes) || m.?readOnly.orValue(false) == true))
+      message: "Every mount of the omi-readonly volume must be readOnly: true in agent-reader (initContainers)."

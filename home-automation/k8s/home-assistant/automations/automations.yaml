@@ -1,0 +1,248 @@
+- id: '1765064795504'
+  alias: Lights out at sunrise
+  description: ''
+  triggers:
+  - trigger: sun
+    event: sunrise
+    offset: -00:10:00
+  conditions: []
+  actions:
+  - action: scene.turn_on
+    metadata: {}
+    data: {}
+    target:
+      entity_id: scene.lights_out
+  mode: single
+- id: '1765064837620'
+  alias: Lights normal at sunset
+  description: ''
+  triggers:
+  - trigger: sun
+    event: sunset
+    offset: -00:15:00
+  conditions:
+  - condition: numeric_state
+    entity_id: input_number.people_home
+    above: 0
+  actions:
+  - action: scene.turn_on
+    metadata: {}
+    data: {}
+    target:
+      entity_id: scene.normal
+  mode: single
+- id: '1780177200000'
+  alias: Kitchen ceiling lamps - match brightness to active scene
+  description: 'Sole owner of the kitchen ceiling lamps: no scene contains them (removed
+    2026-10-26, revert notes in automations/README.md in the homelab repo).
+
+
+    Runs when (a) the Lutron motion sensor powers a lamp on (Hue bulb unavailable/off
+    -> on; acts on that lamp only), (b) a tracked house scene is activated, (c) the
+    sun crosses the horizon, or (d) the automation is run manually. (b) and (d) act
+    on every powered lamp, on or off (so a lamp Movie time switched off comes back
+    with the next scene); (c) only on lamps that are on, fading over 60 s.
+
+
+    DAYTIME (sun.sun == above_horizon, i.e. until actual sunset): always 100% at 5000
+    K, whatever the scene. Lights normal at sunset fires 15 min earlier; it no longer
+    touches the kitchen, so the kitchen stays at daylight until the sun is down.
+
+
+    NIGHT: brightness from the most recently activated tracked scene (brightness_map,
+    default 100%) at 2732 K; 0 means off.
+
+
+    The scene list appears twice (scene trigger + tracked_scenes) and mirrors the
+    scenes-dashboard highlight (/config/dashboards/scenes-dashboard.yaml, &scene_tile
+    anchor); keep all three in sync.'
+  triggers:
+  - trigger: state
+    entity_id:
+    - light.kitchen_ceiling_lamp_left
+    - light.kitchen_ceiling_lamp_right
+    to: 'on'
+    from:
+    - 'off'
+    - unavailable
+    - unknown
+    id: power_on
+  - trigger: state
+    entity_id:
+    - scene.lights_up
+    - scene.dim
+    - scene.nighttime
+    - scene.bedtime
+    - scene.normal
+    - scene.sunset
+    - scene.lights_out
+    - scene.movie_time
+    - scene.movie_dinner
+    not_from:
+    - unavailable
+    not_to:
+    - unavailable
+    - unknown
+    id: scene
+  - trigger: state
+    entity_id: sun.sun
+    to:
+    - above_horizon
+    - below_horizon
+    id: sun
+  conditions: []
+  actions:
+  - variables:
+      targets: "{%- set lamps = ['light.kitchen_ceiling_lamp_left', 'light.kitchen_ceiling_lamp_right']
+        -%}\n{%- set tid = trigger.id if trigger.id is defined else 'manual' -%}\n{%-
+        if tid == 'power_on' -%}\n  {{ [trigger.entity_id] }}\n{%- elif tid == 'sun'
+        -%}\n  {{ lamps | select('is_state', 'on') | list }}\n{%- else -%}\n  {{ lamps
+        | select('is_state', ['on', 'off']) | list }}\n{%- endif -%}"
+      fade: "{{ 60 if (trigger.id is defined and trigger.id == 'sun') else 0.5 }}"
+  - condition: template
+    value_template: '{{ targets | count > 0 }}'
+  - choose:
+    - conditions:
+      - condition: state
+        entity_id: sun.sun
+        state: above_horizon
+      sequence:
+      - action: light.turn_on
+        target:
+          entity_id: '{{ targets }}'
+        data:
+          brightness_pct: 100
+          color_temp_kelvin: 5000
+          transition: '{{ fade }}'
+      - stop: Daytime override applied; skip scene-match.
+  - variables:
+      tracked_scenes:
+      - scene.lights_up
+      - scene.dim
+      - scene.nighttime
+      - scene.bedtime
+      - scene.normal
+      - scene.sunset
+      - scene.lights_out
+      - scene.movie_time
+      - scene.movie_dinner
+      brightness_map:
+        scene.lights_up: 100
+        scene.dim: 40
+        scene.lights_out: 40
+        scene.nighttime: 15
+        scene.movie_dinner: 15
+        scene.bedtime: 3
+        scene.movie_time: 0
+      last_scene: "{% set ns = namespace(latest=0, winner='') %} {% for s in tracked_scenes
+        %}\n  {% set ts = as_timestamp(states(s), 0) | float(0) %}\n  {% if ts > ns.latest
+        %}\n    {% set ns.latest = ts %}\n    {% set ns.winner = s %}\n  {% endif
+        %}\n{% endfor %} {{ ns.winner }}"
+      target_brightness_pct: '{{ brightness_map.get(last_scene, 100) | int(100) }}'
+  - choose:
+    - conditions:
+      - condition: template
+        value_template: '{{ target_brightness_pct | int(0) == 0 }}'
+      sequence:
+      - action: light.turn_off
+        target:
+          entity_id: '{{ targets }}'
+        data:
+          transition: '{{ fade }}'
+    default:
+    - action: light.turn_on
+      target:
+        entity_id: '{{ targets }}'
+      data:
+        brightness_pct: '{{ target_brightness_pct }}'
+        color_temp_kelvin: 2732
+        transition: '{{ fade }}'
+  mode: parallel
+  max: 4
+- id: pool_table_button
+  alias: Pool table button
+  description: 'Tuya TS0041 via ZHA. single = 100% cold white, double = 30% warm white,
+    hold = off. Doc: docs/services/zigbee-pool-table-button.md'
+  triggers:
+  - trigger: device
+    domain: zha
+    device_id: 66f0a364f4f4309a5d13e339be50a63f
+    type: remote_button_short_press
+    subtype: button_1
+    id: single
+  - trigger: device
+    domain: zha
+    device_id: 66f0a364f4f4309a5d13e339be50a63f
+    type: remote_button_double_press
+    subtype: button_1
+    id: double
+  - trigger: device
+    domain: zha
+    device_id: 66f0a364f4f4309a5d13e339be50a63f
+    type: remote_button_long_press
+    subtype: button_1
+    id: hold
+  conditions: []
+  actions:
+  - choose:
+    - conditions:
+      - condition: trigger
+        id: single
+      sequence:
+      - action: light.turn_on
+        target:
+          entity_id: light.living_room_pool_table_lamp
+        data:
+          brightness_pct: 100
+          color_temp_kelvin: 6500
+    - conditions:
+      - condition: trigger
+        id: double
+      sequence:
+      - action: light.turn_on
+        target:
+          entity_id: light.living_room_pool_table_lamp
+        data:
+          brightness_pct: 30
+          color_temp_kelvin: 2700
+    - conditions:
+      - condition: trigger
+        id: hold
+      sequence:
+      - action: light.turn_off
+        target:
+          entity_id: light.living_room_pool_table_lamp
+  mode: single
+- id: zha_coordinator_link_watchdog
+  alias: ZHA coordinator link watchdog
+  description: 'The SLZB-06 is reached over Wi-Fi (serial-over-TCP). When the link
+    drops, the TCP socket can stay open while the ZNP session is dead: ZHA keeps reporting
+    ''loaded'', no presses arrive, and nothing recovers on its own (2026-10-14 02:16
+    -> 05:07, 3h of dead button). zigpy logs ''Watchdog failure'' at that moment;
+    reload the ZHA config entry. Doc: docs/services/zigbee-pool-table-button.md'
+  triggers:
+  - trigger: event
+    event_type: system_log_event
+    event_data:
+      name: zigpy.application
+  conditions:
+  - condition: template
+    value_template: '{{ ''Watchdog failure'' in (trigger.event.data.message | join(''
+      '') if trigger.event.data.message is sequence and trigger.event.data.message
+      is not string else trigger.event.data.message | string) }}'
+  actions:
+  - delay:
+      seconds: 60
+  - action: homeassistant.reload_config_entry
+    data:
+      entry_id: 01M4VF8NW58RHGTKJ9EG7WPV6E
+  - action: persistent_notification.create
+    data:
+      title: ZHA coordinator link reloaded
+      message: zigpy watchdog failed; reloaded the ZHA config entry at {{ now().isoformat()
+        }}.
+      notification_id: zha_watchdog_reload
+  - delay:
+      minutes: 10
+  mode: single
+  max_exceeded: silent

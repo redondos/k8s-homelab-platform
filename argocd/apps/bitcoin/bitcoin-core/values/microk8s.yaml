@@ -1,0 +1,228 @@
+# Bitcoin Core Configuration (hirosystems/bitcoin-core)
+
+image:
+  registry: docker.io
+  repository: blockstream/bitcoind
+  # 27.2 -> 32.1 (2026-11-04), pinned tag@digest (blockstream rebuilds tags).
+  # No chainstate/blocks/txindex format change in 28.0-32.1; coinstatsindex
+  # (not enabled here) would rebuild. Before scaling up, confirm the
+  # bitcoin-core-config SopsSecret has none of the options removed or
+  # deprecated since 27:
+  # rpcserialversion, upnp, maxorphantx, deprecatedrpc=startingheight,
+  # debug=libevent. See docs/services/bitcoin.md "Upgrade to 32.1".
+  tag: "32.1@sha256:68113fb9cf251246b3a7c1e8f3f3bca21ceb00f80c204d4ced128490fba1d060"
+  pullPolicy: IfNotPresent
+
+# Scaled to zero on 2026-10-12 (#1064 item 4): nothing in the cluster consumes
+# this node's RPC, and it was holding ~0.7 GiB anon + ~2.3 GiB page cache on a
+# node that had just crash-looped its control plane for lack of memory
+# (docs/operations/incident-2026-10-12-fleet-memory-control-plane-loop.md).
+# The 700Gi hostpath PVC keeps the synced chain (tip 971111 at shutdown);
+# set replicaCount back to 1 to resume and it catches up from there.
+# Re-enable procedure: docs/services/bitcoin.md -> "Scaled to zero".
+replicaCount: 0
+
+priorityClassName: blockchain
+
+podAnnotations:
+  prometheus.io/scrape: "true"
+  prometheus.io/port: "9332"
+
+# Explicitly set the command because blockstream/bitcoind doesn't have a standard ENTRYPOINT that matches chart args
+command: ["bitcoind"]
+
+# Pass datadir on command line (not supported in bitcoin.conf)
+args:
+  - "-datadir=/hirosystems/data"
+  - "-conf=/hirosystems/config/bitcoin.conf"
+
+# Configuration for bitcoin.conf
+#
+# Stored in the bitcoin-core-config SopsSecret (see secrets/config.yaml).
+# This keeps the RPC password encrypted at rest and out of plaintext in Git.
+# The SopsSecret also restricts rpcallowip to the pod CIDR (10.1.0.0/16),
+# and includes wallet=rewards so the "rewards" descriptor wallet auto-loads
+# on startup. The wallet directory is created on first boot by the
+# lifecycle.postStart hook below if it doesn't already exist.
+existingSecretForConfig: bitcoin-core-config
+
+# podLabels added so kyverno require-labels passes on the exporter sidecar
+# (autogen rewrites the policy onto the pod-template, which inherits these).
+podLabels:
+  app.kubernetes.io/part-of: bitcoin-core
+
+sidecars:
+  - name: bitcoin-exporter
+    # docker.io/ prefix is required by the restrict-image-registries Kyverno
+    # ClusterPolicy (allowed registries include "docker.io" but reject
+    # un-prefixed image names).
+    image: docker.io/jvstein/bitcoin-prometheus-exporter:v0.9.0
+    imagePullPolicy: IfNotPresent
+    # Memory request+limit are mandatory under require-resource-limits
+    # Enforce policy. Mirror the loki sidecar convention: cpu request only,
+    # no cpu limit.
+    resources:
+      requests:
+        cpu: 25m
+        memory: 32Mi
+      limits:
+        memory: 64Mi
+    ports:
+      - name: metrics
+        containerPort: 9332
+    env:
+      - name: BITCOIN_RPC_HOST
+        value: "localhost"
+      - name: BITCOIN_RPCHOST
+        value: "localhost"
+      - name: BITCOIN_RPC_PORT
+        value: "8332"
+      - name: BITCOIN_RPCPORT
+        value: "8332"
+      - name: BITCOIN_RPC_USER
+        value: "bitcoin"
+      - name: BITCOIN_RPCUSER
+        value: "bitcoin"
+      - name: BITCOIN_RPC_PASSWORD
+        valueFrom:
+          secretKeyRef:
+            name: bitcoin-core-exporter-credentials
+            key: BITCOIN_RPC_PASSWORD
+      - name: BITCOIN_RPCPASSWORD
+        valueFrom:
+          secretKeyRef:
+            name: bitcoin-core-exporter-credentials
+            key: BITCOIN_RPC_PASSWORD
+
+persistence:
+  enabled: true
+  existingClaim: "bitcoin-core-local-data"
+  storageClass: "microk8s-hostpath"
+  size: "700Gi"
+  mountPath: "/hirosystems/data"
+
+# Create the "rewards" descriptor wallet on first pod startup if it doesn't
+# already exist. bitcoin-cli returns exit 0 when the wallet is already loaded
+# and exit 1 with "already exists" when it's present but not loaded — in both
+# cases we want to continue, so we use || true. The wallet directory persists
+# on the data PVC so this is a no-op on subsequent restarts.
+#
+# Delay: bitcoind takes several seconds to be RPC-ready after startup; the
+# 30 s sleep is intentionally generous for a homelab node with a 700G chain.
+lifecycle:
+  postStart:
+    exec:
+      command:
+        - /bin/sh
+        - -c
+        - |
+          sleep 30
+          bitcoin-cli \
+            -datadir=/hirosystems/data \
+            -conf=/hirosystems/config/bitcoin.conf \
+            createwallet "rewards" false false "" false true || true
+
+# 2026-06-01: cut request 4Gi -> 1Gi, raise limit 8Gi -> 12Gi.
+#
+# bitcoind's actual anonymous memory (RSS) sits around 500 MiB. Everything
+# above that is the kernel page-cache holding the chain DB (LevelDB / chainstate
+# / blocks/). With the prior 8Gi limit the cgroup was permanently pinned at
+# 8191 MiB working_set: bitcoind was happily filling the page cache up to the
+# limit, and the kernel was constantly evicting pages to stay under it. That's
+# normal-ish but it (a) hides real demand under "always at limit" and (b)
+# meant the 4Gi *request* was reserving capacity that the process itself
+# never needed.
+#
+# Measured 2026-06-01:
+#   rss_now         =   524 MiB  (real anonymous memory; bitcoind heap)
+#   working_set_now =  3015 MiB  (RSS + page cache after a recent restart-equivalent)
+#   working_set_max =  8192 MiB  (24h/7d: pinned at the old 8Gi limit)
+#   restarts        = 0
+#   OOM kills       = 0
+#
+# New sizing:
+#   request 1Gi  : ~2x RSS, generous for heap growth (mempool, peer buffers,
+#                  signature cache). Frees ~3 Gi of cluster reservation.
+#   limit  12Gi  : raise headroom so the kernel isn't constantly trimming page
+#                  cache. More resident chain data => faster block validation,
+#                  reorgs, and -reindex/-rescan operations. Page cache is
+#                  evictable under host pressure so this is not "wasted".
+#
+# If real heap (RSS) climbs above ~700 MiB sustained the Capacity dashboard
+# will surface it; bump the request back up.
+resources:
+  requests:
+    cpu: 1000m
+    memory: 1Gi
+  limits:
+    cpu: 4000m
+    memory: 12Gi
+
+# The hirosystems chart gates securityContext via podSecurityContext.enabled /
+# containerSecurityContext.enabled flags; a bare `securityContext:` key is not
+# read by the template.
+#
+# runAsUser/runAsNonRoot/fsGroup are intentionally NOT set here: bitcoind has
+# always run as root on this node (blockstream/bitcoind:27.2 has no USER in
+# its image config) and /hirosystems/data is root-owned on the underlying
+# microk8s-hostpath volume, which the hostPath plugin never chowns (no
+# SetVolumeOwnership support, unlike NFS/CSI). Flipping to runAsUser: 1000
+# without a one-time `chown -R 1000:1000` on the node would CrashLoop the
+# only synced node on first sync. Land that UID migration as its own PR once
+# the ownership change has been verified out-of-band.
+podSecurityContext:
+  enabled: true
+  fsGroup: null
+  seccompProfile:
+    type: RuntimeDefault
+
+# runAsUser/runAsNonRoot are explicitly nulled/false below to override the
+# chart's defaults (1001/true) — enabling this block alone would otherwise
+# reintroduce the UID flip via the chart's baked-in default values.
+containerSecurityContext:
+  enabled: true
+  runAsUser: null
+  runAsNonRoot: false
+  allowPrivilegeEscalation: false
+  seccompProfile:
+    type: RuntimeDefault
+
+# RPC (8332) is ClusterIP-only — accessible only to in-cluster pods, which is
+# further gated by rpcallowip=10.1.0.0/16 inside bitcoin.conf.
+# P2P (8333) is exposed via a separate LoadBalancer (extraDeploy below) for
+# inbound Bitcoin network connections.
+# metrics (9332) is the bitcoin-exporter sidecar port — exposed here so the
+# ServiceMonitor in bitcoin-monitoring can scrape it.
+service:
+  type: ClusterIP
+  ports:
+    p2p: 8333
+    rpc: 8332
+  extraPorts:
+    - name: metrics
+      port: 9332
+      protocol: TCP
+      targetPort: metrics
+
+# Dedicated P2P LoadBalancer service — exposes port 8333 only.
+# RPC port 8332 is intentionally absent; it is served by the ClusterIP above.
+extraDeploy:
+  - apiVersion: v1
+    kind: Service
+    metadata:
+      name: bitcoin-core-p2p
+      namespace: bitcoin
+      labels:
+        app.kubernetes.io/name: bitcoin-core
+        app.kubernetes.io/component: bitcoin-core
+        app.kubernetes.io/managed-by: Helm
+    spec:
+      type: LoadBalancer
+      ports:
+        - name: tcp-p2p
+          port: 8333
+          protocol: TCP
+          targetPort: 8333
+      selector:
+        app.kubernetes.io/name: bitcoin-core
+        app.kubernetes.io/component: bitcoin-core

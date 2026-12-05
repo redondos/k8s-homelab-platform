@@ -1,0 +1,145 @@
+---
+# Policy 0: Allow egress to Kubernetes API server (must precede deny-private)
+# The CNPG operator is a controller that watches CRDs and manages pods,
+# services, and other resources via the API server. It also runs admission
+# webhooks that the API server calls back into.
+apiVersion: crd.projectcalico.org/v1
+kind: GlobalNetworkPolicy
+metadata:
+  name: cnpg-system-allow-kube-api
+spec:
+  namespaceSelector: kubernetes.io/metadata.name == 'cnpg-system'
+  order: 40
+  types:
+    - Egress
+  egress:
+    - action: Allow
+      protocol: TCP
+      destination:
+        nets:
+          - 198.51.100.3/32
+        ports:
+          - 16443
+---
+# Policy 0b: Allow the operator to reach the instance managers it manages.
+# Order 45 — must precede cnpg-system-deny-private at order 50.
+#
+# The deny below carried the comment "It does not need to reach PostgreSQL
+# instances directly — it manages them through the API server". That is not
+# how CNPG works. Every instance pod runs an instance manager that serves
+# status on the container port named `status` (8000), and the operator polls
+# it. With `notPorts: [53]` those polls were dropped, so all five clusters
+# (ai/langfuse-psql, buzz/buzz-psql, home-assistant/home-assistant-psql,
+# media/psql, tools/n8n-psql) reported
+#
+#   Instance Status Extraction Error: HTTP communication issue
+#
+# and CNPGClusterDown has been firing critical against every one of them.
+# 5432 is included because the operator also opens direct SQL connections for
+# declarative role and database reconciliation.
+#
+# Scoped by the `cnpg.io/podRole == 'instance'` label rather than by CIDR, so
+# it can only ever match a CNPG instance pod — never a LAN host, and never
+# another workload that happens to listen on 8000.
+apiVersion: crd.projectcalico.org/v1
+kind: GlobalNetworkPolicy
+metadata:
+  name: cnpg-system-allow-instances
+spec:
+  namespaceSelector: kubernetes.io/metadata.name == 'cnpg-system'
+  order: 45
+  types:
+    - Egress
+  egress:
+    - action: Allow
+      protocol: TCP
+      destination:
+        selector: cnpg.io/podRole == 'instance'
+        ports:
+          - 8000   # instance manager status endpoint
+          - 5432   # declarative role / database reconciliation
+---
+# Policy A: Deny all TCP to private networks except approved in-cluster ports
+# Order 50 runs before the allow policy below — defense-in-depth.
+# The operator needs the API server, DNS, and — via the order-45 policy above
+# — the instance managers it polls for status. It does NOT need anything else
+# on the private networks, and in particular has no business reaching the LAN.
+apiVersion: crd.projectcalico.org/v1
+kind: GlobalNetworkPolicy
+metadata:
+  name: cnpg-system-deny-private
+spec:
+  namespaceSelector: kubernetes.io/metadata.name == 'cnpg-system'
+  order: 50
+  types:
+    - Egress
+  egress:
+    - action: Deny
+      protocol: TCP
+      destination:
+        nets:
+          - 10.0.0.0/8
+          - 172.16.0.0/12
+          - 192.168.0.0/16
+        notPorts:
+          - 53
+---
+# Policy B: Allowlist for approved traffic
+#
+# Egress:
+#   - DNS (kube-dns via UDP) for service discovery
+#   - HTTPS to public internet (TCP 443) for pulling container images
+#     metadata and checking for operator updates
+#
+# Ingress:
+#   - Kubernetes API server webhook callbacks (TCP 9443) — the CNPG operator
+#     registers validating and mutating admission webhooks; the API server
+#     calls back on this port when Cluster CRDs are created/modified
+#   - Prometheus metrics scraping from observability namespace (TCP 8080) —
+#     the operator exposes controller-runtime metrics on this port
+apiVersion: crd.projectcalico.org/v1
+kind: GlobalNetworkPolicy
+metadata:
+  name: cnpg-system-allow
+spec:
+  namespaceSelector: kubernetes.io/metadata.name == 'cnpg-system'
+  order: 100
+  types:
+    - Egress
+    - Ingress
+  egress:
+    # DNS resolution
+    - action: Allow
+      protocol: UDP
+      destination:
+        selector: k8s-app == 'kube-dns'
+        namespaceSelector: kubernetes.io/metadata.name == 'kube-system'
+        ports:
+          - 53
+    # HTTPS to public internet (container image metadata, update checks)
+    - action: Allow
+      protocol: TCP
+      destination:
+        notNets:
+          - 10.0.0.0/8
+          - 172.16.0.0/12
+          - 192.168.0.0/16
+        ports:
+          - 443
+  ingress:
+    # Kubernetes API server → webhook callbacks (validating/mutating)
+    # The API server source IP is the node IP; match by port only since
+    # the kube-apiserver does not have a stable Calico-visible selector.
+    - action: Allow
+      protocol: TCP
+      destination:
+        ports:
+          - 9443
+    # Prometheus metrics scraping (controller-runtime metrics on 8080)
+    - action: Allow
+      protocol: TCP
+      source:
+        namespaceSelector: kubernetes.io/metadata.name == 'observability'
+      destination:
+        ports:
+          - 8080

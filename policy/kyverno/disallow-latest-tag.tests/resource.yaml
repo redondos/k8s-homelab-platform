@@ -1,0 +1,118 @@
+# Test resources for disallow-latest-tag ClusterPolicy.
+# Six edge cases covering all decision branches across the four validate rules.
+---
+# Case 1: valid-pod — containers use a pinned tag, no initContainers.
+# validate-image-tag:          pass  (nginx:1.27.4 matches *:*)
+# validate-image-not-latest:   pass  (not :latest)
+# validate-init-image-tag:     skip  (=(initContainers) absent)
+# validate-init-image-not-latest: skip
+apiVersion: v1
+kind: Pod
+metadata:
+  name: valid-pod
+  namespace: default
+  labels:
+    app: test
+spec:
+  containers:
+    - name: app
+      image: nginx:1.27.4
+      command: ["/bin/sh", "-c", "sleep 3600"]
+---
+# Case 2: excluded-pod — in kube-system; all four rules skip regardless of tag.
+# validate-image-tag:          skip  (namespace excluded)
+# validate-image-not-latest:   skip  (namespace excluded)
+# validate-init-image-tag:     skip  (namespace excluded)
+# validate-init-image-not-latest: skip
+apiVersion: v1
+kind: Pod
+metadata:
+  name: excluded-pod
+  namespace: kube-system
+  labels:
+    app: test
+spec:
+  containers:
+    - name: app
+      image: busybox:latest
+      command: ["/bin/sh", "-c", "sleep 3600"]
+---
+# Case 3: latest-pod — container uses :latest tag, no initContainers.
+# validate-image-tag:          pass  (busybox:latest does have a tag token — matches *:*)
+# validate-image-not-latest:   fail  (busybox:latest matches *:latest → denied)
+# validate-init-image-tag:     skip  (=(initContainers) absent)
+# validate-init-image-not-latest: skip
+apiVersion: v1
+kind: Pod
+metadata:
+  name: latest-pod
+  namespace: default
+  labels:
+    app: test
+spec:
+  containers:
+    - name: app
+      image: busybox:latest
+      command: ["/bin/sh", "-c", "sleep 3600"]
+---
+# Case 4: untagged-pod — container image has no tag at all, no initContainers.
+# validate-image-tag:          fail  (busybox has no colon → doesn't match *:*)
+# validate-image-not-latest:   pass  (no :latest suffix → !*:latest passes)
+# validate-init-image-tag:     skip  (=(initContainers) absent)
+# validate-init-image-not-latest: skip
+apiVersion: v1
+kind: Pod
+metadata:
+  name: untagged-pod
+  namespace: default
+  labels:
+    app: test
+spec:
+  containers:
+    - name: app
+      image: busybox
+      command: ["/bin/sh", "-c", "sleep 3600"]
+---
+# Case 5: init-latest-pod — container is pinned, initContainer uses :latest.
+# validate-image-tag:          pass  (nginx:1.27.4 ok)
+# validate-image-not-latest:   pass  (nginx:1.27.4 not latest)
+# validate-init-image-tag:     pass  (busybox:latest has a tag)
+# validate-init-image-not-latest: fail  (busybox:latest is :latest → denied)
+apiVersion: v1
+kind: Pod
+metadata:
+  name: init-latest-pod
+  namespace: default
+  labels:
+    app: test
+spec:
+  initContainers:
+    - name: init-setup
+      image: busybox:latest
+      command: ["/bin/sh", "-c", "echo init"]
+  containers:
+    - name: app
+      image: nginx:1.27.4
+      command: ["/bin/sh", "-c", "sleep 3600"]
+---
+# Case 6: init-untagged-pod — container is pinned, initContainer has no tag.
+# validate-image-tag:          pass  (nginx:1.27.4 ok)
+# validate-image-not-latest:   pass  (nginx:1.27.4 not latest)
+# validate-init-image-tag:     fail  (busybox has no colon → doesn't match *:*)
+# validate-init-image-not-latest: pass  (busybox has no :latest suffix)
+apiVersion: v1
+kind: Pod
+metadata:
+  name: init-untagged-pod
+  namespace: default
+  labels:
+    app: test
+spec:
+  initContainers:
+    - name: init-setup
+      image: busybox
+      command: ["/bin/sh", "-c", "echo init"]
+  containers:
+    - name: app
+      image: nginx:1.27.4
+      command: ["/bin/sh", "-c", "sleep 3600"]

@@ -1,0 +1,30 @@
+# Re-enabled 2026-10-14 after #804 removed it. /api/metrics SIGSEGVs Frigate
+# when two scrapes overlap (docs/operations/incident-2026-08-07-frigate-metrics-segv.md):
+# the handler parks an unmaterialised peewee cursor on a module singleton and
+# a concurrent scrape overwrites it mid-iteration. The crash needs a scrape
+# that is still running when the next one starts. With frigate.db on local
+# disk (#805) the aggregate takes ~0.02 s; a single scraper at 120 s with a
+# 60 s timeout cannot overlap itself. Keep exactly one ServiceMonitor for
+# Frigate and do not lower the interval. Lives in its own app dir because
+# argocd/ai/frigate/resources/ holds a one-shot Job and must not be
+# .argocd-managed.
+apiVersion: monitoring.coreos.com/v1
+kind: ServiceMonitor
+metadata:
+  name: frigate
+  namespace: ai
+  labels:
+    app.kubernetes.io/name: frigate
+    release: prometheus
+spec:
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: frigate
+  namespaceSelector:
+    matchNames:
+      - ai
+  endpoints:
+    - port: http
+      path: /api/metrics
+      interval: 120s
+      scrapeTimeout: 60s

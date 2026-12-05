@@ -1,0 +1,32 @@
+# Canary fed to `kyverno apply` by the "Kyverno policy check" CI step on every
+# run, alongside the PR's changed resources. Its only job is to make the
+# "0 policy results" assertion mean "policies failed to load" again: a PR that
+# changes only kinds no policy matches (ConfigMap, GlobalNetworkPolicy,
+# RoleBinding, Service) legitimately produces 0 rows of its own, and the gate
+# used to fail on that (#730, #732, #744, 2026-10-22). This Pod is compliant
+# with every policy that matches it, so it adds pass rows and never a fail.
+apiVersion: v1
+kind: Pod
+metadata:
+  name: kyverno-gate-canary
+  namespace: tools
+  labels:
+    app.kubernetes.io/name: kyverno-gate-canary
+    app.kubernetes.io/part-of: ci
+spec:
+  containers:
+    - name: pause
+      image: registry.k8s.io/pause:3.10
+      securityContext:
+        privileged: false
+        allowPrivilegeEscalation: false
+        runAsNonRoot: true
+        runAsUser: 65534
+        seccompProfile:
+          type: RuntimeDefault
+      resources:
+        requests:
+          cpu: 1m
+          memory: 8Mi
+        limits:
+          memory: 8Mi

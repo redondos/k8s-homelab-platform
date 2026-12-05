@@ -1,0 +1,172 @@
+defaultPodOptions:
+  # Matter uses IPv6 link-local multicast (mDNS) for device discovery.
+  # This cannot traverse CNI overlay networks, so the pod needs direct
+  # access to the node's network interfaces.
+  hostNetwork: true
+  dnsPolicy: ClusterFirstWithHostNet
+  securityContext:
+    seccompProfile:
+      type: RuntimeDefault
+  annotations:
+    # AppArmor: switched from 'unconfined' to 'runtime/default'. The original
+    # comment ("Matter SDK requires unconfined for low-level network operations")
+    # was added speculatively. The containerd runtime/default profile allows all
+    # network operations including UDP multicast / mDNS, which is all Matter SDK
+    # needs here. If device commissioning fails, check AppArmor audit logs and
+    # revert to 'unconfined' while a custom profile is written (tracked in #52).
+    container.apparmor.security.beta.kubernetes.io/app: runtime/default
+    # Opt the `data` PVC into Velero's kopia FS-backup path. Without this
+    # annotation Velero tries the default VolumeSnapshotLocation
+    # (openebs.io/lvm-localpv), no plugin serves it, the backup logs an
+    # error, and the Matter fabric state (chip_*.ini, credentials, JSONs)
+    # never makes it off the node. Volume name (`data`) matches the
+    # bjw-s app-template controller's volumeMount name.
+    backup.velero.io/backup-volumes: data
+
+controllers:
+  matter-server:
+    initContainers:
+      # Strip the MULTICAST flag from CNI interfaces before matter-server
+      # starts. Background: the Matter SDK (CHIP) enumerates every
+      # multicast-capable interface on the pod's network namespace and
+      # tries to bind an IPv6 mDNS listener on each. With hostNetwork: true
+      # the pod sees the host's vxlan.calico (Calico's pod-overlay tunnel,
+      # itself running over tailscale0 here) and ~80 cali* veth pairs.
+      # Binding fails on vxlan.calico with 'OS Error 0x02000016: Invalid
+      # argument' and the failure cascades into Matter discovery: every
+      # commissioning attempt times out at exactly 30s with 'Discovery
+      # timed out / Secure Pairing Failed'. --primary-interface only sets
+      # which link-local address to advertise; it does NOT restrict CHIP's
+      # interface enumeration.
+      #
+      # Flipping MULTICAST off makes CHIP skip these interfaces during
+      # discovery. It's safe for Calico: VXLAN here uses unicast UDP/4789
+      # (the MULTICAST flag on a vxlan device is a kernel default, not
+      # something Calico relies on). It's also safe for cali* veth pairs:
+      # they're per-pod L3 hand-offs, no multicast traffic flows over them.
+      strip-multicast:
+        image:
+          repository: alpine
+          tag: "3.23.7"
+          pullPolicy: IfNotPresent
+        command: ["sh", "-c"]
+        args:
+          - |
+            set -eu
+            apk add --no-cache iproute2 >/dev/null
+            for iface in $(ls /sys/class/net | grep -E '^(vxlan\.calico|cali[0-9a-f]+)$'); do
+              echo "disabling multicast on $iface"
+              ip link set "$iface" multicast off || true
+            done
+            echo "done. remaining multicast-capable interfaces:"
+            ip -o link show | awk -F': ' '/MULTICAST/ {print " - "$2}' | sed 's/[@:].*//'
+        securityContext:
+          # CAP_NET_ADMIN to mutate link flags; with hostNetwork: true this
+          # affects the host's interfaces directly (which is what we want).
+          runAsUser: 0
+          capabilities:
+            add: ["NET_ADMIN"]
+    containers:
+      app:
+        image:
+          repository: ghcr.io/home-assistant-libs/python-matter-server
+          tag: "8.1"
+          pullPolicy: IfNotPresent
+        # Override the image's default args to add --primary-interface.
+        # Without it, the CHIP stack tries to bind mDNS to *every* interface
+        # the hostNetwork pod sees -- including vxlan.calico (the cluster
+        # overlay tunnel, which can't carry IPv6 multicast). The bind fails
+        # with 'OS Error 0x02000016: Invalid argument' on vxlan.calico, and
+        # device discovery times out at 30s ("Discovery timed out / Secure
+        # Pairing Failed") even though the device is reachable on Wi-Fi.
+        # Pinning the primary interface to wlp6s0 (the host's Wi-Fi NIC,
+        # 198.51.100.x where the Shelly/Nanoleaf live) restricts mDNS to
+        # the right segment.
+        # Default image args (from /proc/1/cmdline) are reproduced below
+        # since setting `args:` replaces the image's CMD entirely.
+        command: ["matter-server"]
+        args:
+          - --storage-path
+          - /data
+          - --paa-root-cert-dir
+          - /data/credentials
+          - --primary-interface
+          - wlp6s0
+        securityContext:
+          # The app container needs no elevated capabilities — network socket
+          # operations (including mDNS multicast) work as an unprivileged user.
+          # NET_ADMIN is only needed by the strip-multicast initContainer above.
+          allowPrivilegeEscalation: false
+          capabilities:
+            drop: ["ALL"]
+        env:
+          TZ: America/New_York
+        probes:
+          # Matter Server exposes a WebSocket API on port 5580.
+          # TCP socket probes are used (not HTTP) because the endpoint is
+          # WebSocket-only — an HTTP GET returns 400 Bad Request. tcpSocket
+          # confirms the listener is up without requiring a handshake.
+          liveness:
+            enabled: true
+            custom: true
+            spec:
+              tcpSocket:
+                port: 5580
+              # Give the server time to load its fabric + PAA certs before
+              # the first liveness check. Matter Server typically finishes
+              # initialisation in under 10 s, but PAA cert downloads on
+              # first boot can take longer.
+              initialDelaySeconds: 30
+              periodSeconds: 30
+              timeoutSeconds: 5
+              failureThreshold: 3
+          readiness:
+            enabled: true
+            custom: true
+            spec:
+              tcpSocket:
+                port: 5580
+              initialDelaySeconds: 15
+              periodSeconds: 10
+              timeoutSeconds: 5
+              failureThreshold: 3
+          startup:
+            enabled: true
+            custom: true
+            spec:
+              tcpSocket:
+                port: 5580
+              # Up to 5 min (60 × 5 s) for a cold start with cert downloads.
+              initialDelaySeconds: 10
+              periodSeconds: 5
+              timeoutSeconds: 5
+              failureThreshold: 60
+        resources:
+          requests:
+            cpu: 50m
+            memory: 128Mi
+          limits:
+            memory: 512Mi
+
+service:
+  app:
+    controller: matter-server
+    type: ClusterIP
+    ports:
+      websocket:
+        port: 5580
+        protocol: TCP
+
+persistence:
+  # /data holds the Matter fabric private key, commissioned-node records,
+  # and PAA certificates. With emptyDir, every pod restart wipes the fabric
+  # and orphans every commissioned device (they keep the controller's old
+  # public key, but the matching private key is gone). NFS PVC so the
+  # fabric survives restarts, rescheduling, and node reboots.
+  data:
+    type: persistentVolumeClaim
+    storageClass: nfs
+    accessMode: ReadWriteOnce
+    size: 1Gi
+    globalMounts:
+      - path: /data

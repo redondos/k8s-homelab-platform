@@ -1,0 +1,6 @@
+name: nfs-provisioner
+namespace: nfs-provisioner
+helmRepo: https://kubernetes-sigs.github.io/nfs-subdir-external-provisioner/
+chart: nfs-subdir-external-provisioner
+version: 4.0.18
+valuesPath: argocd/nfs-provisioner/nfs-provisioner/values/microk8s.yaml

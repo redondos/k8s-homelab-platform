@@ -1,0 +1,290 @@
+image:
+  # 0.17.0 -> 0.18.2 (2026-10-20, #1064 item 5): 0.17.x OOM-killed every
+  # ~30 h at the 4Gi limit. ~3.4 GiB is baseline (face_recognition large
+  # 820 MiB, onnx detector 760 MiB, main's 512 MB SQLite page cache) and
+  # the rest was slow growth in capture/output/recording_manager that
+  # tracked the entrance_cam ffmpeg-restart loop. Upstream fixed the
+  # dead-camera recordings_info leak in #23528 (0.18.0+, NOT in 0.17.2).
+  # Breaking changes that applied here: zones schema (auto-migrated).
+  # Not applicable: genai, clean_copy, sync_recordings, timelapse_args,
+  # ui.date_format, go2rtc hw transcode (no go2rtc streams configured).
+  # DB backup taken first: /config/frigate.db.pre-0.18 (sqlite online
+  # backup, integrity ok) + /config/config.yml.pre-0.18.
+  tag: 0.18.2-tensorrt
+
+env:
+  NVIDIA_VISIBLE_DEVICES: all
+  NVIDIA_DRIVER_CAPABILITIES: compute,utility,video
+
+# Frigate substitutes `{FRIGATE_*}` env vars in `inputs.path` at config load.
+# The hikvision-credentials Secret is materialized by sops-secrets-operator
+# from argocd/ai/frigate/secrets/hikvision-credentials.yaml.
+envFromSecrets:
+  - hikvision-credentials
+
+persistence:
+  config:
+    enabled: true
+    # Migrated nfs -> microk8s-hostpath (2026-08-07). /config holds
+    # frigate.db: a 236MB SQLite database with a live WAL, written on every
+    # event and every 10s recording segment. On NFS it was pathologically
+    # slow and unsafe:
+    #   select count(*) from event      -> 56,764 rows in 6.96s
+    #   select count(*) from recordings -> 172,522 rows in 9.26s
+    #   frigate.db.corrupt-2026-07-15 (148MB) -> SQLite already lost the DB
+    #     once here; NFS fsync/locking semantics cannot be trusted for it.
+    # Those multi-second queries are also what made the unbounded
+    # /api/metrics aggregate race with itself and SIGSEGV Frigate 5001x
+    # (docs/operations/incident-2026-08-07-frigate-metrics-segv.md).
+    # Matches the storage-class rule in CLAUDE.md and the earlier wizarr
+    # SQLite-off-NFS migration. Media stays on NFS - it is bulk video.
+    #
+    # RWX -> RWO: single-node cluster, and the only other consumer is the
+    # one-shot build-model Job (resources/build-model-job.yaml), which lands
+    # on the same node. storageClass is immutable on an existing PVC, so
+    # cutover requires deleting it - runbook in the incident doc above.
+    storageClass: microk8s-hostpath
+    accessMode: ReadWriteOnce
+    size: 10Gi
+  media:
+    enabled: true
+    storageClass: nfs
+    size: 50Gi
+
+# Velero runs in opt-out mode (defaultVolumesToFsBackup): every pod volume
+# is kopia-backed unless excluded here. Volume names are the chart's.
+#   media - the NFS recordings/clips/snapshots PVC: 206-211 GB per run
+#           (weeklies 2026-09-27/10-04/10-11), a rolling 7-30 day window
+#           Frigate regenerates by design and that lives on the same NAS
+#           velero writes to. It was the bulk of the `ai` kopia repo after
+#           ollama's model store was excluded (#1072) and one of the flat
+#           86k-blob directories behind the 2026-10-12 listing stall
+#           (docs/operations/incident-2026-10-12-minio-listing-lock-convoy.md).
+#   dshm  - 1Gi tmpfs of decoded frames (280 MB captured per run).
+#   tmp   - 1Gi tmpfs cache (12-21 MB per run).
+# `config` (frigate.db, models, face library) stays backed up.
+podAnnotations:
+  backup.velero.io/backup-volumes-excludes: media,dshm,tmp
+
+ingress:
+  enabled: true
+  ingressClassName: public
+  hosts:
+    - host: frigate.example.home
+      paths:
+        - path: /
+          portName: http
+    - host: frigate.example.com
+      paths:
+        - path: /
+          portName: http
+
+probes:
+  liveness:
+    enabled: true
+    initialDelaySeconds: 30
+    failureThreshold: 5
+    timeoutSeconds: 10
+  readiness:
+    enabled: true
+    initialDelaySeconds: 30
+    failureThreshold: 5
+    timeoutSeconds: 10
+  startup:
+    enabled: true
+    failureThreshold: 30
+    periodSeconds: 10
+
+podSecurityContext:
+  seccompProfile:
+    type: RuntimeDefault
+
+# Frigate uses NVIDIA GPU via NVIDIA_VISIBLE_DEVICES env var (no Linux capabilities
+# needed). coral.enabled is false (ONNX/TensorRT detector), so the chart's
+# default privileged: true path does not apply. allowPrivilegeEscalation: false
+# is safe here.
+securityContext:
+  allowPrivilegeEscalation: false
+
+resources:
+  requests:
+    # 7d p50/p95 working set on 0.18.2 = 3.0/3.3 GiB; 1Gi was a fiction
+    # that let the scheduler overcommit the node (#1064 item 5).
+    memory: 3Gi
+    cpu: 500m
+  limits:
+    # 0.18.2 still leaks ~25 MiB/h with entrance_cam dead and was
+    # OOMKilled at 4Gi on 2026-10-21 (docs/services/frigate.md#memory).
+    memory: 6Gi
+    cpu: 4000m
+
+# Model is built by a separate Job (resources/build-model-job.yaml)
+# Run: kubectl apply -f resources/build-model-job.yaml
+
+config: |
+  mqtt:
+    enabled: true
+    host: mosquitto.home-assistant.svc.cluster.local
+    port: 1883
+    topic_prefix: frigate
+    client_id: frigate
+
+  detectors:
+    onnx:
+      type: onnx
+      device: GPU
+
+  model:
+    path: /config/models/yolo_nas_s.onnx
+    model_type: yolonas
+    width: 320
+    height: 320
+    input_tensor: nchw
+    input_pixel_format: rgb
+    labelmap_path: /labelmap/coco-80.txt
+
+  face_recognition:
+    enabled: true
+    model_size: large
+    min_area: 200
+    min_faces: 2
+    detection_threshold: 0.4
+    recognition_threshold: 0.9
+    unknown_score: 0.8
+
+  objects:
+    track:
+      - person
+    filters:
+      person:
+        min_score: 0.3
+        threshold: 0.5
+
+  snapshots:
+    enabled: true
+    retain:
+      default: 7
+
+  # Recordings land on the NFS-backed media PVC
+  # (`/media/frigate/recordings`, Synology @ 192.0.2.4). The 50Gi PVC
+  # request is informational only — the nfs-subdir-external-provisioner
+  # does NOT enforce a per-PVC quota, so actual disk use is bounded by
+  # retention below × per-camera bitrate × camera count.
+  #
+  # Retention modes (Frigate 0.17):
+  #   retain.mode=all      keep every segment (24/7 continuous)
+  #   retain.mode=motion   keep segments containing motion only
+  #   retain.mode=active_objects   keep segments containing a tracked object
+  #
+  # Projected steady-state for 4 cams @ 720p/~1.5 Mbps with this config:
+  #   ~20-40 GB/day  →  ~600-1200 GB resident on the NAS.
+  record:
+    enabled: true
+    retain:
+      days: 7
+      mode: motion
+    alerts:
+      retain:
+        days: 30
+        mode: motion
+    detections:
+      retain:
+        days: 14
+        mode: motion
+
+  cameras:
+    entrance_cam:
+      ffmpeg:
+        inputs:
+          # Native RTSPS from the camera, relayed by go2rtc (the only pod on
+          # the WiFi — argocd/home-assistant/go2rtc/), so a WiFi outage never
+          # touches this pod. Was wyze-bridge's TUTK stream until 2026-10-25,
+          # which served 640x360 and was dark 58 % of 10-15 -> 10-25 (#780).
+          # Now 1920x1080 @ 20 fps; detect stays 1280x720 (same 16:9 lens, so
+          # the zone pixels and the n8n counter's normalized gates still hold).
+          - path: rtsp://go2rtc.home-assistant.svc.cluster.local:8554/entrance_cam
+            input_args: preset-rtsp-restream
+            roles:
+              - detect
+              - record
+      detect:
+        enabled: true
+        width: 1280
+        height: 720
+        fps: 12
+        max_disappeared: 50
+      motion:
+        threshold: 20
+        contour_area: 15
+        improve_contrast: true
+      zones:
+        inside:
+          coordinates: 320,0,780,0,780,720,320,720
+          objects:
+            - person
+        outside:
+          coordinates: 678,0,1280,0,1280,720,678,720
+          objects:
+            - person
+          filters:
+            person:
+              min_score: 0.25
+              threshold: 0.45
+
+    office_cam:
+      ffmpeg:
+        inputs:
+          # Native RTSPS via the go2rtc relay since 2026-10-25 (wyze-bridge
+          # retired). 1920x1080 @ 20 fps; detect stays 1280x720 @ 5.
+          - path: rtsp://go2rtc.home-assistant.svc.cluster.local:8554/office_cam
+            input_args: preset-rtsp-restream
+            roles:
+              - detect
+              - record
+      detect:
+        enabled: true
+        width: 1280
+        height: 720
+        fps: 5
+      objects:
+        track:
+          - person
+
+    # Hikvision villa door station — building entrance (192.0.2.6, "Building").
+    # Dual-lens unit; main lens on /Channels/101. The second lens (/102) is a
+    # follow-up — issue #445.
+    # RTSP credentials come from the hikvision-credentials Secret (envFromSecrets
+    # above) — Frigate substitutes `{FRIGATE_*}` in inputs.path at config load.
+    # Concurrent RTSP session cap on this hardware is ~6; keep total consumers low.
+    building:
+      ffmpeg:
+        inputs:
+          - path: rtsp://<redacted>@192.0.2.6:554/Streaming/Channels/101
+            roles:
+              - detect
+              - record
+      detect:
+        enabled: true
+        width: 1280
+        height: 720
+        fps: 5
+      objects:
+        track:
+          - person
+
+    # Hikvision villa door station — apartment door (192.0.2.7, "Apartment").
+    apartment:
+      ffmpeg:
+        inputs:
+          - path: rtsp://<redacted>@192.0.2.7:554/Streaming/Channels/101
+            roles:
+              - detect
+              - record
+      detect:
+        enabled: true
+        width: 1280
+        height: 720
+        fps: 5
+      objects:
+        track:
+          - person

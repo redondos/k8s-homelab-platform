@@ -1,0 +1,42 @@
+# Expected results, one row per policy and outcome. Converted from the
+# legacy per-rule suite (#2077): a resource that failed any legacy rule
+# fails the policy; otherwise it passes if any rule passed, else skips.
+# A resource a legacy rule skipped only because a precondition or
+# foreach list was empty is evaluated and allowed by the CEL policy, so
+# it now reads pass: the admission outcome is the same.
+apiVersion: cli.kyverno.io/v1alpha1
+kind: Test
+metadata:
+  name: disallow-privileged-tests
+policies:
+- ../disallow-privileged.yaml
+resources:
+- resource.yaml
+results:
+- isValidatingPolicy: true
+  policy: disallow-privileged-containers
+  kind: Pod
+  resources:
+  - ephemeral-privileged-pod
+  - gpu-unlabeled-pod
+  - init-privileged-other-ns-gpu-label
+  - init-privileged-pod
+  - privileged-pod
+  result: fail
+- isValidatingPolicy: true
+  policy: disallow-privileged-containers
+  kind: Pod
+  resources:
+  - explicit-false-pod
+  - init-unprivileged-pod
+  - valid-pod
+  result: pass
+- isValidatingPolicy: true
+  policy: disallow-privileged-containers
+  kind: Pod
+  resources:
+  - excluded-system-pod
+  - gpu-cuda-validator-pod
+  - gpu-device-plugin-pod
+  - gpu-validator-init-pod
+  result: skip

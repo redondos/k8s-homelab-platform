@@ -1,0 +1,6 @@
+name: sops-secrets-operator
+namespace: sops-system
+helmRepo: https://isindir.github.io/sops-secrets-operator/
+chart: sops-secrets-operator
+version: 0.30.2
+valuesPath: argocd/sops-system/sops-secrets-operator/values/microk8s.yaml

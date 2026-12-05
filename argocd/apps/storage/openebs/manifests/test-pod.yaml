@@ -1,0 +1,41 @@
+---
+# Test PVC using OpenEBS LVM
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: test-volume
+  namespace: default
+spec:
+  accessModes:
+    - ReadWriteOnce
+  storageClassName: openebs-lvm-default
+  resources:
+    requests:
+      storage: 1Gi
+
+---
+# Test pod to use the PVC
+apiVersion: v1
+kind: Pod
+metadata:
+  name: test-pod
+  namespace: default
+spec:
+  containers:
+  - name: test-container
+    image: nginx:alpine
+    volumeMounts:
+    - name: test-storage
+      mountPath: /data
+    command:
+      - sh
+      - -c
+      - |
+        echo "Testing OpenEBS LVM storage..." > /data/test.txt
+        cat /data/test.txt
+        sleep 3600
+  volumes:
+  - name: test-storage
+    persistentVolumeClaim:
+      claimName: test-volume
+  restartPolicy: Never

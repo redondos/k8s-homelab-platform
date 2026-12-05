@@ -1,0 +1,43 @@
+apiVersion: policies.kyverno.io/v1
+kind: MutatingPolicy
+metadata:
+  name: add-job-ttl
+  annotations:
+    # Wave -1: applied before the wave-0 prune of the legacy ClusterPolicy
+    # objects in the #2077 cutover, so enforcement never lapses.
+    argocd.argoproj.io/sync-wave: "-1"
+    policies.kyverno.io/title: Add TTL to One-Shot Jobs
+    policies.kyverno.io/category: Best Practices
+    policies.kyverno.io/severity: low
+    policies.kyverno.io/subject: Job
+    policies.kyverno.io/description: >-
+      Injects ttlSecondsAfterFinished: 86400 (24 h) into one-shot Jobs that lack
+      it and are not owned by a CronJob. CronJob-owned Jobs are excluded because
+      their lifecycle is managed by the CronJob historyLimit knobs.
+      Without a TTL, stale completed/failed one-shot Jobs accumulate permanently
+      and keep KubeJobFailed alerts firing long after the failure has been addressed.
+      Surfaced as hygiene recommendation in issue #78.
+spec:
+  failurePolicy: Fail
+  evaluation:
+    background:
+      enabled: false
+  matchConstraints:
+    resourceRules:
+      - apiGroups: ["batch"]
+        apiVersions: [v1]
+        operations: [CREATE]
+        resources: [jobs]
+  matchConditions:
+    # ownerReferences may be absent (most Helm hook Jobs, anything applied
+    # without owners). The legacy JMESPath needed `|| []` so a nil list could
+    # not crash evaluation and, through the Fail webhook, deny the Job; the
+    # optional field keeps that guarantee.
+    - name: not-cronjob-owned
+      expression: "!object.metadata.?ownerReferences.orValue([]).exists(o, o.kind == 'CronJob')"
+    - name: ttl-not-set
+      expression: "!has(object.spec.ttlSecondsAfterFinished)"
+  mutations:
+    - patchType: ApplyConfiguration
+      applyConfiguration:
+        expression: "Object{spec: Object.spec{ttlSecondsAfterFinished: 86400}}"

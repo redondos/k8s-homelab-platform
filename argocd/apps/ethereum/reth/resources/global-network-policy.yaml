@@ -1,0 +1,196 @@
+---
+# Policy 0: Allow egress to Kubernetes API server (must precede deny-private)
+# Required for health checks and service discovery.
+apiVersion: crd.projectcalico.org/v1
+kind: GlobalNetworkPolicy
+metadata:
+  name: ethereum-allow-kube-api
+spec:
+  namespaceSelector: kubernetes.io/metadata.name == 'ethereum'
+  order: 40
+  types:
+    - Egress
+  egress:
+    - action: Allow
+      protocol: TCP
+      destination:
+        nets:
+          - 198.51.100.3/32
+        ports:
+          - 16443
+---
+# Policy A: Deny all TCP to private networks except approved in-cluster ports
+# Order 50 runs before the allow policy below — defense-in-depth.
+# Ethereum needs inter-service communication (Reth <-> Lighthouse via
+# Engine API on 8551) but that happens within the namespace, so
+# in-namespace traffic is exempted via notPorts.
+apiVersion: crd.projectcalico.org/v1
+kind: GlobalNetworkPolicy
+metadata:
+  name: ethereum-deny-private
+spec:
+  namespaceSelector: kubernetes.io/metadata.name == 'ethereum'
+  order: 50
+  types:
+    - Egress
+  egress:
+    - action: Deny
+      protocol: TCP
+      destination:
+        nets:
+          - 10.0.0.0/8
+          - 172.16.0.0/12
+          - 192.168.0.0/16
+        notPorts:
+          - 53
+          - 8551
+          - 5052
+---
+# Policy B: Allowlist for approved traffic
+# Egress:
+#   - DNS (kube-dns)
+#   - Reth P2P (TCP+UDP 30303, public internet) for block/tx relay
+#   - Lighthouse P2P (TCP+UDP 9000, public internet) for beacon gossip
+#   - HTTPS (TCP 443, public internet) for Lighthouse checkpoint sync
+#   - Reth <-> Lighthouse Engine API (TCP 8551, intra-namespace)
+#   - Lighthouse HTTP API (TCP 5052, intra-namespace — Reth beacon queries)
+# Ingress:
+#   - Prometheus metrics scraping from observability namespace
+#     (Reth: 9001, Lighthouse: 5054)
+#   - Reth P2P inbound (TCP+UDP 30303)
+#   - Lighthouse P2P inbound (TCP+UDP 9000)
+#   - Reth Engine API from Lighthouse (TCP 8551, intra-namespace)
+#   - Lighthouse HTTP API from Reth (TCP 5052, intra-namespace)
+apiVersion: crd.projectcalico.org/v1
+kind: GlobalNetworkPolicy
+metadata:
+  name: ethereum-allow
+spec:
+  namespaceSelector: kubernetes.io/metadata.name == 'ethereum'
+  order: 100
+  types:
+    - Egress
+    - Ingress
+  egress:
+    # DNS
+    - action: Allow
+      protocol: UDP
+      destination:
+        selector: k8s-app == 'kube-dns'
+        namespaceSelector: kubernetes.io/metadata.name == 'kube-system'
+        ports:
+          - 53
+    # Reth P2P — TCP (public internet)
+    - action: Allow
+      protocol: TCP
+      destination:
+        notNets:
+          - 10.0.0.0/8
+          - 172.16.0.0/12
+          - 192.168.0.0/16
+        ports:
+          - 30303
+    # Reth P2P — UDP (discovery, public internet)
+    - action: Allow
+      protocol: UDP
+      destination:
+        notNets:
+          - 10.0.0.0/8
+          - 172.16.0.0/12
+          - 192.168.0.0/16
+        ports:
+          - 30303
+    # Lighthouse P2P — TCP (public internet)
+    - action: Allow
+      protocol: TCP
+      destination:
+        notNets:
+          - 10.0.0.0/8
+          - 172.16.0.0/12
+          - 192.168.0.0/16
+        ports:
+          - 9000
+    # Lighthouse P2P — UDP (discovery, public internet)
+    - action: Allow
+      protocol: UDP
+      destination:
+        notNets:
+          - 10.0.0.0/8
+          - 172.16.0.0/12
+          - 192.168.0.0/16
+        ports:
+          - 9000
+    # HTTPS — Lighthouse checkpoint sync (public internet)
+    - action: Allow
+      protocol: TCP
+      destination:
+        notNets:
+          - 10.0.0.0/8
+          - 172.16.0.0/12
+          - 192.168.0.0/16
+        ports:
+          - 443
+    # Intra-namespace: Lighthouse -> Reth Engine API
+    - action: Allow
+      protocol: TCP
+      destination:
+        namespaceSelector: kubernetes.io/metadata.name == 'ethereum'
+        ports:
+          - 8551
+    # Intra-namespace: Reth -> Lighthouse HTTP API
+    - action: Allow
+      protocol: TCP
+      destination:
+        namespaceSelector: kubernetes.io/metadata.name == 'ethereum'
+        ports:
+          - 5052
+  ingress:
+    # Prometheus metrics scraping (Reth metrics: 9001, Lighthouse metrics: 5054)
+    - action: Allow
+      protocol: TCP
+      source:
+        namespaceSelector: kubernetes.io/metadata.name == 'observability'
+      destination:
+        ports:
+          - 9001
+          - 5054
+    # Reth P2P inbound — TCP
+    - action: Allow
+      protocol: TCP
+      destination:
+        ports:
+          - 30303
+    # Reth P2P inbound — UDP (discovery)
+    - action: Allow
+      protocol: UDP
+      destination:
+        ports:
+          - 30303
+    # Lighthouse P2P inbound — TCP
+    - action: Allow
+      protocol: TCP
+      destination:
+        ports:
+          - 9000
+    # Lighthouse P2P inbound — UDP (discovery)
+    - action: Allow
+      protocol: UDP
+      destination:
+        ports:
+          - 9000
+    # Intra-namespace: Reth Engine API from Lighthouse
+    - action: Allow
+      protocol: TCP
+      source:
+        namespaceSelector: kubernetes.io/metadata.name == 'ethereum'
+      destination:
+        ports:
+          - 8551
+    # Intra-namespace: Lighthouse HTTP API from Reth
+    - action: Allow
+      protocol: TCP
+      source:
+        namespaceSelector: kubernetes.io/metadata.name == 'ethereum'
+      destination:
+        ports:
+          - 5052

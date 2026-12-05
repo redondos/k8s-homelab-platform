@@ -1,0 +1,65 @@
+# Two-host pattern: omi.example.home (LAN, Pi-hole -> ingress-nginx) and
+# omi.example.com (public: Cloudflare Tunnel behind its own Cloudflare
+# Access application with a service-token policy; at home and on the tailnet
+# Pi-hole resolves it to this ingress directly). Only /v2/chunks and
+# /v2/heartbeat are routed here (both POST-only in the app); the ops port
+# (9090: /healthz, /metrics) is not. Every other path on both hosts is the
+# owner dashboard (argocd/omi/omi-dashboard, Prefix /); these Exact routes win
+# over it. The service-token Access application covers these two paths; the
+# dashboard has its own path-scoped one (docs/services/omi.md, "Dashboard").
+#
+# Cloudflare terminates TLS, so request bodies are HPKE-encrypted by the app
+# and Cloudflare carries ciphertext only (docs/services/omi.md).
+#
+# proxy-body-size: chunks are 120-240 KB; the server refuses > 4 MiB itself.
+# limit-rpm: per client IP, per ingress-nginx pod; draining the pendant's
+# ~35 h offline buffer is ~2,100 one-minute chunks, so 300/min drains it in
+# minutes while still capping a flood or a leaked token.
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: omi-ingest
+  namespace: omi
+  labels:
+    app.kubernetes.io/name: omi-ingest
+    app.kubernetes.io/part-of: omi
+  annotations:
+    nginx.ingress.kubernetes.io/proxy-body-size: "5m"
+    nginx.ingress.kubernetes.io/limit-rpm: "300"
+spec:
+  ingressClassName: public
+  rules:
+    - host: omi.example.home
+      http:
+        paths:
+          - path: /v2/chunks
+            pathType: Exact
+            backend:
+              service:
+                name: omi-ingest
+                port:
+                  number: 8080
+          - path: /v2/heartbeat
+            pathType: Exact
+            backend:
+              service:
+                name: omi-ingest
+                port:
+                  number: 8080
+    - host: omi.example.com
+      http:
+        paths:
+          - path: /v2/chunks
+            pathType: Exact
+            backend:
+              service:
+                name: omi-ingest
+                port:
+                  number: 8080
+          - path: /v2/heartbeat
+            pathType: Exact
+            backend:
+              service:
+                name: omi-ingest
+                port:
+                  number: 8080

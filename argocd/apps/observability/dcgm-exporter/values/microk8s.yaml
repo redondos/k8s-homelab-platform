@@ -1,0 +1,157 @@
+# NVIDIA dcgm-exporter: the cluster's ONE GPU metrics exporter (#1538).
+#
+# This chart renders a DaemonSet unconditionally — it has no replicaCount and
+# no way to run zero pods. Until 2026-10-29 this file set `replicaCount: 0`
+# and a ServiceMonitor "pointing at the GPU Operator's exporter"
+# (namespaceSelector/selector/endpoints); the chart reads none of those keys.
+# So this exporter has been the source of every DCGM_FI_* series since
+# 2025-12, while the GPU Operator's `nvidia-dcgm-exporter` ran unscraped.
+# #1538 makes it the only one: the operator's exporter is disabled in its
+# ClusterPolicy
+# (argocd/gpu-operator-resources/device-plugin/resources/clusterpolicy-time-slicing.yaml)
+# and Prometheus' duplicate static `dcgm-exporter` scrape job is removed, each
+# in its own PR (one Application per sync); the ServiceMonitor below is the
+# scrape that stays.
+# DCGM 4.8.0 / exporter 4.10.0, the chart 4.10.0 default (distroless; NVIDIA
+# tags every 4.9 image distroless). DCGM needs driver R450+; the host runs
+# 580. 4.9 renames the default fields to their DCGM 4.7 names and changes some
+# units (MiB -> bytes, % -> ratio, MHz -> Hz); the dashboards, gpu.dcgm alerts
+# and ai-control-panel read the 4.9 names (docs/infrastructure/dcgm-exporter.md).
+# Chart 4.10 probes /healthz and /readyz on a separate health port (9401) that
+# only exporter 4.10+ serves, so the tag below must move with the chart.
+image:
+  repository: nvcr.io/nvidia/k8s/dcgm-exporter
+  tag: 4.10.0
+  pullPolicy: IfNotPresent
+
+# The chart default metrics list (files/default-counters.csv of chart 4.10.0,
+# identical to the live list on 2026-11-24, PCIe fields renamed to their 4.10
+# _BYTES_PER_SECOND names) plus DCGM_EXP_XID_ERRORS_TOTAL
+# (#2193). DCGM_FI_DEV_XID_ERROR is the *last* XID since the driver loaded: it
+# is blank (no series at all) until the first XID and then never goes back, so
+# it cannot drive an alert. The total is a counter per `xid` label, counted
+# from exporter start, and the gpu.dcgm DCGMXIDError rules alert on its new
+# increments. Helm replaces the metrics list whole, so the entry repeats the
+# chart's every/enrichment, and a chart bump must re-check this list against
+# the new default.
+config:
+  metrics:
+    - name: default
+      every: 30s
+      enrichment:
+        kubernetes: auto
+        container: false
+        dra: false
+        hpc_jobs: false
+      fields:
+        - name: DCGM_FI_DEV_SM_CLOCK_HERTZ
+          prometheus_type: gauge
+          help: "SM clock frequency in hertz."
+        - name: DCGM_FI_DEV_MEMORY_CLOCK_HERTZ
+          prometheus_type: gauge
+          help: "Memory clock frequency in hertz."
+        - name: DCGM_FI_DEV_MEMORY_TEMP_CELSIUS
+          prometheus_type: gauge
+          help: "Memory temperature (in C)."
+        - name: DCGM_FI_DEV_GPU_TEMP_CELSIUS
+          prometheus_type: gauge
+          help: "GPU temperature (in C)."
+        - name: DCGM_FI_DEV_BOARD_POWER_WATTS
+          prometheus_type: gauge
+          help: "Power draw (in W)."
+        - name: DCGM_FI_DEV_GPU_ENERGY_JOULES_TOTAL
+          prometheus_type: counter
+          help: "GPU energy consumed since the driver was reloaded in joules."
+        - name: DCGM_FI_DEV_PCIE_REPLAY_TOTAL
+          prometheus_type: counter
+          help: "Total number of PCIe retries."
+        - name: DCGM_FI_DEV_GPU_UTIL_RATIO
+          prometheus_type: gauge
+          help: "GPU utilization as a ratio."
+        - name: DCGM_FI_DEV_MEMORY_UTIL_RATIO
+          prometheus_type: gauge
+          help: "Memory utilization as a ratio."
+        - name: DCGM_FI_DEV_ENC_UTIL_RATIO
+          prometheus_type: gauge
+          help: "Encoder utilization as a ratio."
+        - name: DCGM_FI_DEV_DEC_UTIL_RATIO
+          prometheus_type: gauge
+          help: "Decoder utilization as a ratio."
+        - name: DCGM_FI_DEV_XID_ERROR
+          prometheus_type: gauge
+          help: "Value of the last XID error encountered."
+        - name: DCGM_FI_DEV_FB_CAPACITY_BYTES
+          prometheus_type: gauge
+          help: "Total framebuffer capacity in bytes."
+        - name: DCGM_FI_DEV_FB_FREE_BYTES
+          prometheus_type: gauge
+          help: "Free framebuffer memory in bytes."
+        - name: DCGM_FI_DEV_FB_USED_BYTES
+          prometheus_type: gauge
+          help: "Used framebuffer memory in bytes."
+        - name: DCGM_FI_DEV_FB_RESERVED_BYTES
+          prometheus_type: gauge
+          help: "Reserved framebuffer memory in bytes."
+        - name: DCGM_FI_DEV_NVLINK_THROUGHPUT_BYTES_PER_SECOND
+          prometheus_type: gauge
+          help: "Total NVLink throughput across all lanes in bytes per second."
+        - name: DCGM_FI_DEV_VGPU_LICENSE_STATUS
+          prometheus_type: gauge
+          help: "vGPU License status"
+        - name: DCGM_FI_DEV_ROW_REMAP_UNCORRECTABLE_TOTAL
+          prometheus_type: counter
+          help: "Number of remapped rows for uncorrectable errors"
+        - name: DCGM_FI_DEV_ROW_REMAP_CORRECTABLE_TOTAL
+          prometheus_type: counter
+          help: "Number of remapped rows for correctable errors"
+        - name: DCGM_FI_DEV_ROW_REMAP_FAILED
+          prometheus_type: gauge
+          help: "Whether remapping of rows has failed"
+        - name: DCGM_FI_SYSTEM_DRIVER_VERSION
+          prometheus_type: label
+          help: "Driver Version"
+        - name: DCGM_FI_PROF_GR_ENGINE_UTIL_RATIO
+          prometheus_type: gauge
+          help: "Ratio of time the graphics engine is active."
+        - name: DCGM_FI_PROF_TENSOR_UTIL_RATIO
+          prometheus_type: gauge
+          help: "Ratio of cycles the tensor (HMMA) pipe is active."
+        - name: DCGM_FI_PROF_DRAM_UTIL_RATIO
+          prometheus_type: gauge
+          help: "Ratio of cycles the device memory interface is active sending or receiving data."
+        - name: DCGM_FI_PROF_PCIE_TX_BYTES_PER_SECOND
+          prometheus_type: gauge
+          help: "The rate of data transmitted over the PCIe bus - including both protocol headers and data payloads - in bytes per second."
+        - name: DCGM_FI_PROF_PCIE_RX_BYTES_PER_SECOND
+          prometheus_type: gauge
+          help: "The rate of data received over the PCIe bus - including both protocol headers and data payloads - in bytes per second."
+        - name: DCGM_EXP_XID_ERRORS_TOTAL
+          prometheus_type: counter
+          help: "Total XID errors observed since the counter was last reset."
+
+serviceMonitor:
+  enabled: true
+  interval: 15s
+  # Chart 4.8.x defaults scrapeTimeout to 25s, longer than our 15s interval,
+  # which Prometheus refuses (scrape_timeout must not exceed scrape_interval).
+  scrapeTimeout: 10s
+  additionalLabels:
+    release: prometheus
+
+# 912 restarts 2025-12 → 2026-10, every one `Completed`/exit 0 after
+# "Received signal": the kubelet killing it on liveness. The chart's probe is
+# GET /health every 5 s with a 1 s timeout and 3 failures, so 15 s of node
+# stall (dqlite/IO, routine here) restarts it. The chart exposes only
+# initialDelaySeconds/periodSeconds; 30 s makes it 90 s.
+livenessProbe:
+  initialDelaySeconds: 45
+  periodSeconds: 30
+
+# Working set 0.50–0.65 GiB over 7 days (embedded DCGM hostengine); CPU
+# ≤ 5 m. Had no requests or limits (Kyverno require-resource-limits audit).
+resources:
+  requests:
+    cpu: 10m
+    memory: 640Mi
+  limits:
+    memory: 1Gi

@@ -1,0 +1,21 @@
+---
+# Referenced by spec.resourceModifier on every validation Restore. Scoped to
+# that Restore only — unlike the velero.io/change-storage-class plugin
+# ConfigMap, which would rewrite storage classes on real DR restores too.
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: restore-validation-modifiers
+  labels:
+    app.kubernetes.io/name: restore-validation
+    app.kubernetes.io/component: dr-testing
+data:
+  modifiers.yaml: |
+    version: v1
+    resourceModifierRules:
+      - conditions:
+          groupResource: persistentvolumeclaims
+        patches:
+          - operation: replace
+            path: /spec/storageClassName
+            value: {{ .Values.restoreStorageClass | quote }}

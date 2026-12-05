@@ -1,0 +1,20 @@
+# Marker file for the apps-resources ApplicationSet discovery.
+# See argocd/argocd/manifests/applicationset-resources.yaml
+#
+# Opts this resources/ directory into ArgoCD auto-deploy (prune + selfHeal) as
+# the `storage-storageclasses-resources` Application. Contents here: cluster-scoped
+# StorageClasses that must exist independently of any single provisioner's Helm
+# chart.
+#
+# Why these live in git and are Argo-managed, unlike the two older
+# StorageClass files in this tree:
+#
+#   argocd/storage/nfs-storageclass.yaml
+#   argocd/storage/openebs/manifests/StorageClass.yaml
+#
+# Both of those declare `reclaimPolicy: Retain` and BOTH LIVE CLASSES REPORT
+# `Delete` (verified 2026-08-18). A StorageClass's reclaimPolicy is immutable,
+# so editing those files never took effect and never will - the class has to be
+# recreated to change it. They have been quietly provisioning deletable volumes
+# ever since. Anything in this directory is applied and reconciled by ArgoCD, so
+# the same silent divergence cannot happen here.

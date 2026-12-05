@@ -1,0 +1,80 @@
+# Reth Configuration for MicroK8s
+# Reth is a Rust-based Ethereum execution layer client
+
+# Image configuration
+# Pinned tag@digest (2026-11-04). `latest` was rejected by Kyverno
+# disallow-latest-tag (Enforce), so the pod could not be admitted on scale-up.
+# v2.9.0 keeps Amsterdam unscheduled on Hoodi (v2.8.0 would fork off at
+# 1793036568). Pair with lighthouse >= v8.3.2. Storage v1 DBs keep working.
+image:
+  repository: ghcr.io/paradigmxyz/reth
+  tag: "v2.9.0@sha256:8b3be13fc23266c5f4b85b38499551028c314750f8238b0b8f8dab03bbb6a2b7"
+  pullPolicy: IfNotPresent
+
+priorityClassName: blockchain
+
+# Scaled to 0 — 2026-05-09: Lighthouse + Reth consuming too much CPU
+# on the single-node cluster. Scale back to 1 when needed.
+replicas: 0
+
+# Extra arguments to pass to reth
+extraArgs:
+  - --chain=hoodi
+  # - --full  # Run as archive node (stores all historical state)
+
+# JWT secret for Engine API (auto-generated if not specified)
+jwt: REPLACE_WITH_32_BYTE_HEX_SECRET
+# Security context — merges with chart defaults (fsGroup/runAsUser 10001, runAsNonRoot: true)
+securityContext:
+  seccompProfile:
+    type: RuntimeDefault
+
+# Container security context
+containerSecurityContext:
+  allowPrivilegeEscalation: false
+  seccompProfile:
+    type: RuntimeDefault
+
+# Persistence for blockchain data using microk8s-hostpath storage class
+persistence:
+  enabled: true
+  storageClassName: microk8s-hostpath
+  size: 100Gi
+  accessModes:
+    - ReadWriteOnce
+
+# Environment variables for NFS compatibility
+extraEnv:
+  - name: MDBX_EXCLUSIVE
+    value: "0"
+
+# Resource configuration
+resources:
+  requests:
+    cpu: 500m
+    memory: 4Gi
+  limits:
+    cpu: 2000m
+    memory: 8Gi
+
+# Monitoring integration
+serviceMonitor:
+  enabled: true
+  interval: 30s
+  scrapeTimeout: 10s
+  labels:
+    release: prometheus
+
+# Optional: Enable P2P NodePort for external connectivity
+# p2pNodePort:
+#   enabled: true
+#   port: 31000
+
+# Optional: Ingress for RPC access (use with caution)
+# ingress:
+#   enabled: true
+#   annotations:
+#     kubernetes.io/ingress.class: public
+#   hosts:
+#     - host: reth-rpc.example.home
+#       paths: ["/"]

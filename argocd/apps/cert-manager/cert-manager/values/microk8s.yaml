@@ -1,0 +1,71 @@
+# cert-manager for MicroK8s single-node homelab.
+#
+# Primary use case: self-signed certificates for *.example.home ingress
+# so internal cluster traffic is encrypted. Cloudflared handles external
+# TLS termination; cert-manager covers the internal gap.
+
+# Install CRDs as part of the Helm release so ArgoCD manages their lifecycle.
+crds:
+  enabled: true
+  keep: true
+
+# Single-node cluster — one replica is sufficient.
+replicaCount: 1
+
+# Force DNS-01 propagation checks to use public recursive resolvers instead of
+# the domain's authoritative nameservers. Cloudflare's authoritative servers
+# refuse recursive queries from arbitrary pod IPs (connection refused on
+# 173.245.x.x, 172.64.x.x), which broke DNS-01 validation. The TXT record is
+# still created via the Cloudflare API; only the verification step is redirected.
+extraArgs:
+  - --dns01-recursive-nameservers=8.8.8.8:53,1.1.1.1:53
+  - --dns01-recursive-nameservers-only
+
+# SecurityContext note: cert-manager v1.21.3 already ships with RuntimeDefault
+# seccomp, runAsNonRoot, readOnlyRootFilesystem, and capabilities drop ALL as
+# chart defaults for all components (controller, webhook, cainjector,
+# startupapicheck). Explicit overrides here are unnecessary and would be
+# rejected by the chart's strict values schema (additionalProperties: false
+# at the component level). Verified from cert-manager chart values.yaml at
+# v1.21.3 — no manual seccomp config needed.
+
+# Conservative resource limits for a homelab.
+resources:
+  requests:
+    cpu: 25m
+    memory: 64Mi
+  limits:
+    memory: 256Mi
+
+webhook:
+  replicaCount: 1
+  resources:
+    requests:
+      cpu: 10m
+      memory: 32Mi
+    limits:
+      memory: 128Mi
+
+cainjector:
+  replicaCount: 1
+  resources:
+    requests:
+      cpu: 10m
+      memory: 128Mi  # 7d p50 117 MiB, p95 138 (#1064 item 8, 2026-10-20)
+    limits:
+      memory: 256Mi
+
+startupapicheck:
+  resources:
+    requests:
+      cpu: 10m
+      memory: 32Mi
+    limits:
+      memory: 64Mi
+
+# Prometheus ServiceMonitor for observability stack integration.
+prometheus:
+  servicemonitor:
+    enabled: true
+    labels:
+      release: prometheus

@@ -1,0 +1,42 @@
+# Negative fixture for the "Kyverno gate rejects violating fixtures" CI
+# step (#947). Every document here MUST be rejected by exactly the
+# policy validation named in its `ci.example.com/expect-fail` annotation
+# (`<policy>/<index>`, the position in spec.validations) and by nothing
+# else. Not a deployable manifest: .github/ is outside every
+# ApplicationSet glob (argocd/*/*/...) and outside the gate's --resource
+# selector. Checked by scripts/check-kyverno-rejects-violations.py.
+# omi-readonly matches only agent-reader, so the fixtures sit there.
+# Ephemeral container mount not readOnly.
+apiVersion: v1
+kind: Pod
+metadata:
+  name: violate-omi-readonly-ephemeralcontainers
+  namespace: agent-reader
+  annotations:
+    ci.example.com/expect-fail: omi-readonly-ephemeral/0
+  labels:
+    app.kubernetes.io/name: violate-omi-readonly-ephemeralcontainers
+    app.kubernetes.io/part-of: ci
+spec:
+  containers:
+    - name: main
+      image: registry.k8s.io/pause:3.10
+      securityContext:
+        privileged: false
+      resources:
+        requests:
+          memory: 8Mi
+        limits:
+          memory: 8Mi
+  ephemeralContainers:
+    - name: debug
+      image: registry.k8s.io/pause:3.10
+      volumeMounts:
+        - name: omi
+          mountPath: /mnt/omi
+          readOnly: false
+  volumes:
+    - name: omi
+      persistentVolumeClaim:
+        claimName: omi-readonly
+        readOnly: true

@@ -1,0 +1,41 @@
+# nfs-subdir-external-provisioner -- the `nfs` StorageClass behind every NFS
+# PVC in the cluster. Adopted into ArgoCD on 2026-10-12 from the manual
+# `helm install nfs-provisioner` of 2025-08-07 (chart 4.0.18). Same release
+# name, so every rendered resource name matches what is already live.
+# See docs/infrastructure/openebs.md -> NFS provisioner.
+
+replicaCount: 1
+
+nfs:
+  server: 192.0.2.4
+  path: /volume1/data/microk8s/nfs-provisioner
+
+storageClass:
+  name: nfs
+  provisionerName: nfs-provisioner
+  defaultClass: false
+  # Immutable on the live StorageClass: the API server forbids updates to
+  # reclaimPolicy, parameters, provisioner and volumeBindingMode, so changing
+  # any of these here makes the sync fail (verified with a server dry-run).
+  # Durability on PVC delete comes from archiveOnDelete, which renames the
+  # PV's directory to `archived-<name>` on the NAS instead of removing it.
+  reclaimPolicy: Delete
+  archiveOnDelete: true
+
+# The pod mounts the WHOLE provisioner export (every NFS PVC in the cluster)
+# as `nfs-subdir-external-provisioner-root`. Velero runs in opt-out mode
+# (defaultVolumesToFsBackup), so without this exclusion every daily and weekly
+# backup file-walked all ~114 PVCs a second time through this one pod into a
+# `kopia/nfs-provisioner` repo: 2-16 h runs, NAS disks at 100 % util, then
+# cancelled. Every PVC is already backed up (or deliberately excluded) through
+# its own pod, so nothing is lost. See #1037.
+podAnnotations:
+  backup.velero.io/backup-volumes-excludes: nfs-subdir-external-provisioner-root
+
+# Same values Kyverno's add-default-resources injected on the manual install;
+# stated here so the Deployment in git is the one on the cluster.
+resources:
+  requests:
+    memory: 128Mi
+  limits:
+    memory: 512Mi

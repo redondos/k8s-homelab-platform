@@ -1,0 +1,68 @@
+# omi-ingest alerts (docs/services/omi.md, "Heartbeat contract"). Lives with
+# the app so it syncs in the same Application; Prometheus selects every
+# PrometheusRule (ruleSelector and ruleNamespaceSelector are {}). The series
+# come from PodMonitor/omi-ingest (release: prometheus).
+apiVersion: monitoring.coreos.com/v1
+kind: PrometheusRule
+metadata:
+  name: omi-ingest
+  namespace: omi
+  labels:
+    release: prometheus
+    app.kubernetes.io/name: omi-ingest
+    app.kubernetes.io/part-of: omi
+spec:
+  groups:
+    - name: omi.ingest
+      rules:
+        # Only "died mid-capture" (owner, 2026-12-02): the newest heartbeat
+        # said capturing and none has arrived for 30 min. A phone that stopped
+        # capturing on purpose sends capturing=false and never fires; "no
+        # audio" alone is not an alert. max by (device) keeps one alert per
+        # device across omi-ingest pod restarts (the pod label changes, the
+        # state is reloaded from inbox/.heartbeat/). sent_at is the phone's
+        # clock; the server refuses one more than 300 s ahead.
+        # critical: pendant audio is being lost while this fires, and the
+        # warning channel is not read (docs/infrastructure/alerting.md).
+        - alert: OmiDeviceSilent
+          expr: |
+            max by (device) (omi_ingest_heartbeat_capturing{namespace="omi"}) == 1
+              and on (device)
+            (time() - max by (device) (omi_ingest_heartbeat_sent_timestamp_seconds{namespace="omi"})) > 1800
+          for: 5m
+          labels:
+            severity: critical
+            category: data-integrity
+          annotations:
+            summary: "Omi app on {{ $labels.device }} went silent while capturing"
+            description: |
+              The last heartbeat from `{{ $labels.device }}` said it was capturing, and none has arrived for over 30 min. Capture has probably stopped: the app was force-quit or crashed, the phone's battery died, or the phone is offline while capturing (then audio is still journalled on the phone and uploads later). Check the phone first: open the app and confirm it is capturing and connected to the pendant. If the phone is fine, check the path: `kubectl -n omi logs deploy/omi-ingest --tail=20` (`heartbeat ...` lines; `heartbeat unauthorized` means a wrong token or an old public key), `omi_ingest_heartbeats_total` by result, and whether chunks still arrive (`omi_ingest_last_chunk_timestamp_seconds`). `omi_ingest_device_journal_chunks` is what the phone still held at its last heartbeat.
+            runbook: "docs/services/omi.md"
+        # Pendant battery from the heartbeat's optional "battery" key (BLE
+        # Battery Level, percent). The gauge has no series while the pendant is
+        # not connected, so this never fires on a stale reading. Only while
+        # capturing: a pendant left low on purpose is not an alert. At ~10-14 h
+        # runtime, 15% is roughly 1.5-2 h left, and the firmware powers off
+        # below 3500 mV.
+        # critical: warning goes only to Discord, which is not read
+        # (docs/infrastructure/alerting.md); the owner must see it in time to
+        # charge before audio is lost.
+        - alert: OmiPendantBatteryLow
+          expr: |
+            max by (device) (omi_ingest_pendant_battery_percent{namespace="omi"}) < 15
+              and on (device)
+            max by (device) (omi_ingest_heartbeat_capturing{namespace="omi"}) == 1
+              unless on (device)
+            # On the charger firmware 3.0.19 freezes the level at its last value
+            # (battery_get_percentage fails above 4200 mV), so a low frozen value
+            # would keep firing while the pendant charges.
+            max by (device) (omi_ingest_pendant_charging{namespace="omi"}) == 1
+          for: 10m
+          labels:
+            severity: critical
+            category: data-integrity
+          annotations:
+            summary: "Omi pendant on {{ $labels.device }} at {{ $value }}% battery: charge it"
+            description: |
+              The newest heartbeat from `{{ $labels.device }}` says it is capturing with the pendant at {{ $value }}% battery (under 15% for 10 min). That is roughly 1.5-2 h of capture left; the pendant powers itself off below 3500 mV and capture stops. Charge the pendant. Current value: `omi_ingest_pendant_battery_percent{device="{{ $labels.device }}"}`.
+            runbook: "docs/services/omi.md"

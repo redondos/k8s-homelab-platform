@@ -1,0 +1,95 @@
+---
+# Entrance people counter: YOLO11s person detection + ByteTrack + depth
+# zones (box foot point) on the entrance_cam restream. Publishes to Mosquitto with Home
+# Assistant MQTT discovery (device "Entrance counter"), so HA needs no token
+# and no config change. Image: docker/entrance-counter/.
+#
+# Owns the occupancy count since the 2026-11-06 cutover: HA automations mirror
+# number.entrance_counter_people_home into input_number.people_home and push
+# other writes back. Details: docs/services/entrance-counter.md.
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: entrance-counter
+  namespace: home-assistant
+  labels:
+    app.kubernetes.io/name: entrance-counter
+    app.kubernetes.io/part-of: home-assistant
+spec:
+  replicas: 1
+  # Recreate, never two at once: both pods would apply crossings to the same
+  # retained MQTT state and double-count.
+  strategy:
+    type: Recreate
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: entrance-counter
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: entrance-counter
+        app.kubernetes.io/part-of: home-assistant
+    spec:
+      automountServiceAccountToken: false
+      enableServiceLinks: false
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 10001
+        runAsGroup: 10001
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: counter
+          image: docker.example.home/entrance-counter:0.2.0
+          imagePullPolicy: IfNotPresent
+          env:
+            # go2rtc holds the single camera connection and fans out; this is
+            # one more consumer of the relay, not of the camera.
+            - name: RTSP_URL
+              value: rtsp://go2rtc.home-assistant.svc.cluster.local:8554/entrance_cam
+            - name: MQTT_HOST
+              value: mosquitto.home-assistant.svc.cluster.local
+            - name: TARGET_FPS
+              value: "10"
+            - name: ORT_THREADS
+              value: "4"
+            # Depth zones (FAR_Y, NEAR_Y): counter.py defaults, fitted on
+            # recorded clips (docs/services/entrance-counter.md, Tuning).
+          ports:
+            - name: health
+              containerPort: 8080
+              protocol: TCP
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop:
+                - ALL
+          # /healthz tracks the main loop only. A dead camera does not fail it:
+          # the reader reconnects on its own (same rule as go2rtc's probes).
+          startupProbe:
+            httpGet:
+              path: /healthz
+              port: health
+            periodSeconds: 5
+            failureThreshold: 24
+          livenessProbe:
+            httpGet:
+              path: /healthz
+              port: health
+            periodSeconds: 30
+            failureThreshold: 3
+          resources:
+            requests:
+              cpu: "1"
+              memory: 512Mi
+            limits:
+              cpu: "4"
+              memory: 1536Mi
+          volumeMounts:
+            - name: tmp
+              mountPath: /tmp
+      volumes:
+        - name: tmp
+          emptyDir:
+            sizeLimit: 64Mi

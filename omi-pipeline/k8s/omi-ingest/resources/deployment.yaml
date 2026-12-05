@@ -1,0 +1,112 @@
+# omi-ingest: write-only upload endpoint for the Omi pendant capture app
+# (docs/services/omi.md). Opens HPKE chunks with the device token as PSK,
+# writes Ogg Opus + a JSON sidecar to inbox/<device>/<date>/. Also takes the
+# app's heartbeat (POST /v2/heartbeat) and keeps the newest one per device in
+# inbox/.heartbeat/<device>.json (atomic replace, newest sent_at wins), which
+# feeds OmiDeviceSilent. No read or list route exists. Image: docker/omi-ingest/.
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: omi-ingest
+  namespace: omi
+  labels:
+    app.kubernetes.io/name: omi-ingest
+    app.kubernetes.io/part-of: omi
+  annotations:
+    # Writes are hard-link first-writer-wins per (device, session, seq), so
+    # two pods during a rollout cannot corrupt or double-store a chunk, and
+    # surging keeps uploads accepted while the new pod starts.
+    example.com/two-writers-safe: "chunk writes are atomic hard links keyed by device/session/seq"
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: omi-ingest
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: omi-ingest
+        app.kubernetes.io/part-of: omi
+    spec:
+      automountServiceAccountToken: false
+      enableServiceLinks: false
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 10001
+        runAsGroup: 10001
+        # Makes the secret files (mode 0440) group-owned by 10001; without it
+        # they are root:root and unreadable. NFS volumes get no ownership
+        # change from the kubelet, so the share is untouched.
+        fsGroup: 10001
+        fsGroupChangePolicy: OnRootMismatch
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: ingest
+          image: docker.example.home/omi-ingest:0.8.0
+          imagePullPolicy: IfNotPresent
+          env:
+            - name: OMI_INBOX
+              value: /data/inbox
+            - name: OMI_SECRETS_DIR
+              value: /etc/omi
+          ports:
+            - name: http
+              containerPort: 8080
+              protocol: TCP
+            - name: metrics
+              containerPort: 9090
+              protocol: TCP
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop:
+                - ALL
+          # /healthz fails when the inbox is missing or not writable (NFS
+          # down, share permissions wrong), which is exactly when uploads
+          # would fail; the app keeps chunks until acked, so not-ready is safe.
+          startupProbe:
+            httpGet:
+              path: /healthz
+              port: metrics
+            periodSeconds: 5
+            failureThreshold: 24
+          readinessProbe:
+            httpGet:
+              path: /healthz
+              port: metrics
+            periodSeconds: 15
+            failureThreshold: 2
+          livenessProbe:
+            tcpSocket:
+              port: http
+            periodSeconds: 30
+            failureThreshold: 3
+          resources:
+            requests:
+              cpu: 20m
+              memory: 64Mi
+            limits:
+              cpu: 500m
+              memory: 256Mi
+          volumeMounts:
+            - name: data
+              mountPath: /data/inbox
+              subPath: inbox
+            - name: secrets
+              mountPath: /etc/omi
+              readOnly: true
+            - name: tmp
+              mountPath: /tmp
+      volumes:
+        - name: data
+          persistentVolumeClaim:
+            claimName: omi-data
+        - name: secrets
+          secret:
+            secretName: omi-ingest
+            defaultMode: 0440
+        - name: tmp
+          emptyDir:
+            sizeLimit: 16Mi

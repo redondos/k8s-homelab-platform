@@ -1,0 +1,6 @@
+name: kyverno
+namespace: kyverno
+chart: kyverno
+helmRepo: https://kyverno.github.io/kyverno/
+version: 3.10.0
+valuesPath: argocd/kyverno/kyverno/values/microk8s.yaml

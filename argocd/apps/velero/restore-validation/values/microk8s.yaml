@@ -1,0 +1,9 @@
+# MicroK8s environment overrides. Defaults live in the chart's values.yaml.
+#
+# Target: open-webui in `ai` — one StatefulSet, one nfs PVC (~1.9 GiB of
+# fs-backup data), a redis Deployment, no secrets, no Multus, nothing that
+# acts on the outside world when a second copy starts. pihole (the previous
+# target) keeps its state on microk8s-hostpath, which velero never backs up,
+# so restoring it proved nothing about PV data.
+targetNamespace: ai
+labelSelector: "app.kubernetes.io/instance=open-webui"

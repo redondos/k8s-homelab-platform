@@ -1,0 +1,322 @@
+# Pod-level seccomp filter for the velero server Deployment
+podSecurityContext:
+  seccompProfile:
+    type: RuntimeDefault
+
+configuration:
+  backupStorageLocation:
+    # B2, direct. Default since 2026-10-20: both Schedules write here. Kopia
+    # opens one repository per (namespace, BSL) under
+    # homelab-backups/velero/kopia/<ns>/ — encrypted client-side,
+    # deduplicated, incremental — so the velero-b2-mirror file copy of the
+    # MinIO bucket is no longer the off-site path for these backups. Same
+    # bucket-scoped B2 application key as the mirror and immich; the Secret
+    # just carries it in AWS credentials-file format (../secrets/).
+    # checksumAlgorithm "" is required: the aws plugin's SDK adds CRC32
+    # trailers that B2's S3 layer rejects.
+    - name: b2
+      provider: aws
+      bucket: homelab-backups
+      prefix: velero
+      default: true
+      credential:
+        name: b2-velero-credentials
+        key: cloud
+      config:
+        region: us-east-005
+        s3ForcePathStyle: "true"
+        s3Url: https://s3.us-east-005.backblazeb2.com
+        checksumAlgorithm: ""
+    # MinIO on the NAS (NFS). No longer default and no Schedule targets it;
+    # kept so the backups already there stay listable/restorable until they
+    # are deliberately removed (owner decision pending — nothing here is
+    # deleted by this change). Retiring it is what frees ~1.6 TiB on
+    # /volume1. See docs/operations/velero-backup.md → "Storage locations".
+    - name: default
+      provider: aws
+      bucket: velero-backups
+      default: false
+      config:
+        region: minio
+        s3ForcePathStyle: "true"
+        s3Url: http://minio.minio.svc.cluster.local:9000
+        publicUrl: http://minio.example.home
+
+  # Volume snapshot location.
+  #
+  # Removed 2026-06: previously this declared
+  #   - name: default
+  #     provider: openebs.io/lvm-localpv
+  # but no VolumeSnapshotter plugin for that provider is loaded -- only
+  # velero-plugin-for-aws (object store, no snapshotter) is installed.
+  # Result: every PVC without an explicit kopia opt-in failed with
+  #   "unable to get valid VolumeSnapshotter for openebs.io/lvm-localpv"
+  # and never made it into backups. The scheduled backups still reported
+  # PartiallyFailed (~57 errors/night) for 6+ months. We now default to
+  # kopia FS-backup (defaultVolumesToFsBackup below) so we don't need a
+  # snapshotter at all. Re-add this block if/when a real CSI snapshotter
+  # plugin (e.g. Longhorn) is wired up.
+
+  # Default to kopia FS-backup for every mounted PVC unless explicitly
+  # excluded via `backup.velero.io/backup-volumes-excludes` on the pod.
+  # This replaces the previous opt-in-per-pod approach because the latter
+  # silently dropped PVCs on every chart upgrade / new workload. Trade-off:
+  # noisy kopia uploads for huge volumes -- annotate those out (see
+  # excluded PVCs documented in CLAUDE.md "Backup exclusions").
+  defaultVolumesToFsBackup: true
+
+  # Additional features
+  # Removed `EnableCSI`: no CSI VolumeSnapshotter is installed (only
+  # velero-plugin-for-aws, which is an object-store plugin) and we now
+  # default to kopia FS-backup, so enabling CSI just nags the controller
+  # with no benefit. Re-enable if/when a real CSI snapshotter (e.g.
+  # Longhorn) is wired up.
+  features: ""
+
+  # Default backup TTL (30 days)
+  defaultBackupTTL: 720h
+
+  # Kopia maintenance cadence written into NEW BackupRepository CRs (velero's
+  # own default is 1h). In velero 1.14 the BackupRepository reconciler runs
+  # maintenance *synchronously* and single-threaded: it spawns the
+  # <ns>-<bsl>-kopia-…-maintain-job and blocks until it ends, so with 31
+  # repos at 1h the reconciler was busy almost continuously (midas: 146 min
+  # on 2026-10-20) and a brand-new repository — the first B2 one — waited
+  # >45 min for its init while the backup that needed it timed out after
+  # 10 min ("failed to wait BackupRepository"). 24h keeps dead-content
+  # reclamation daily and gives init requests a turn. Existing CRs are not
+  # re-read from this flag; they were patched live the same day (#1080) —
+  # except the two b2 repos created that morning before the patch pass
+  # (pihole-b2 06:12Z, home-assistant-b2 12:49Z), which ran hourly for
+  # three more days until 2026-10-23. `kubectl get backuprepositories -n
+  # velero -o custom-columns=N:.metadata.name,F:.spec.maintenanceFrequency`
+  # must show 24h everywhere; patch any 1h stragglers by hand.
+  defaultRepoMaintainFrequency: 24h
+
+  # How long a backup waits for its PodVolumeBackups before giving up on them
+  # (server default 4h). The B2 uplink measured ~1.9 MiB/s on the first smoke
+  # (home-assistant config, 790 MiB in 7 min), so the first full of the ~75 GiB
+  # nightly set is ~11-12 h; at 4h the seed would be cut off and the Backup
+  # marked PartiallyFailed with half its volumes missing. Incrementals after
+  # the seed are minutes. 24h still leaves the 02:00 daily inside its day.
+  fsBackupTimeout: 24h
+
+  # Upload/download timeouts
+  uploaderType: kopia
+  # Kopia FULL maintenance (rewrite-contents / delete-blobs) is memory-heavy on
+  # large repos (e.g. media, home-assistant). At 2Gi the full cycle was
+  # OOMKilled mid "Rewriting contents from short packs", so only quick
+  # maintenance ever completed and dead content was never reclaimed
+  # (velero-backups grew to ~5.8TB / NAS volume1 at 98%). Raised so
+  # full-delete-blobs can actually run. Jobs run one repo at a time, node has
+  # ~20Gi headroom.
+  #
+  # Since velero 1.17 these live ONLY in the repository-maintenance ConfigMap
+  # (`--repo-maintenance-job-configmap`, rendered as velero-repo-maintenance);
+  # the old --maintenance-job-* server flags are removed, and chart 11.x no
+  # longer renders them, so a `requests`/`limits` block here is silently
+  # ignored. Velero replaces ALL FOUR podResources fields from the ConfigMap
+  # and parses each with resource.ParseQuantity, which rejects "" — so the CPU
+  # fields must be "0" (= unbounded, what the old flags defaulted to), never
+  # omitted, or every maintenance Job fails to build
+  # (pkg/repository/maintenance/maintenance.go, v1.17.1).
+  # keepLatestMaintenanceJobs: 3 is the chart's and velero's default.
+  repositoryMaintenanceJob:
+    repositoryConfigData:
+      name: velero-repo-maintenance
+      global:
+        podResources:
+          cpuRequest: "0"
+          cpuLimit: "0"
+          memoryRequest: 1Gi
+          memoryLimit: 8Gi
+        keepLatestMaintenanceJobs: 3
+
+# Credentials for MinIO (create a secret named 'velero-minio-credentials')
+credentials:
+  useSecret: true
+  existingSecret: velero-minio-credentials
+
+# Node-agent (for filesystem backup with Kopia)
+deployNodeAgent: true
+
+nodeAgent:
+  podVolumePath: /var/lib/kubelet/pods
+  privileged: false
+  podSecurityContext:
+    seccompProfile:
+      type: RuntimeDefault
+
+  # Resource limits — Kopia file-level backups are memory-intensive;
+  # Node-agent runs Kopia for filesystem-level PVC backups. Idle working set
+  # is ~560 MiB with the kopia repos rebuilt (#1064 item 6; it was 1.0–1.1 GiB
+  # before): 7d p50 603 MiB, p95 1,242 MiB during the nightly run. The 3Gi
+  # limit is what historically prevented OOMKills during large PVC uploads
+  # (the original 1Gi limit was insufficient). The REQUEST does not need to
+  # match the limit — Kopia only allocates the large buffers during active
+  # upload — so it is pinned at the idle p50 (#1064 item 8, 2026-10-20).
+  resources:
+    requests:
+      cpu: 500m
+      memory: 640Mi
+    limits:
+      cpu: 1000m
+      memory: 3Gi
+
+  # Since velero 1.17 each fs-backup/restore runs kopia in its own data-mover
+  # pod, NOT in node-agent, so the 3Gi above no longer covers uploads. Without
+  # podResources those pods carry no resources and Kyverno add-default-resources
+  # caps them at 512Mi. media/protonmail-bridge's config volume reached 471 MiB
+  # on 2026-11-29 and was OOMKilled at 512Mi every night from 11-30, so each
+  # daily ended PartiallyFailed and VeleroBackupStale fired on 12-04
+  # (docs/operations/incident-2026-12-04-velero-datamover-oom.md). Read at
+  # node-agent startup; an invalid value drops the whole block silently.
+  extraArgs:
+    - --node-agent-configmap=velero-node-agent-config
+
+# Velero server resources — 512Mi was causing OOMKills when processing
+# backups across 50+ namespaces with many resources to enumerate.
+#
+# 1Gi was still not enough for backup *deletion*: deleting a daily backup
+# (~6,300 items, fs-backup snapshots across 32 kopia repos) opens the kopia
+# repositories in the server process, and on 2026-10-11 the server was
+# OOM-killed twice mid-deletion (20:34:39 and 21:01:50, 71 restarts in
+# total). Velero 1.14 never resumes an InProgress DeleteBackupRequest after
+# a restart (backup_deletion_controller.go skips InProgress and only deletes
+# the request after 24 h), so each kill left a Backup stuck in `Deleting`
+# — four of them, up to 20 days, with the expired data still on the NAS.
+# Idle working set is ~150-600 MiB; 2Gi gives the deletion path the headroom
+# the maintenance jobs already have. Runbook: velero-backup.md → "Backups
+# stuck in Deleting".
+resources:
+  requests:
+    cpu: 500m
+    memory: 256Mi
+  limits:
+    cpu: 1000m
+    memory: 2Gi
+
+# Metrics for Prometheus
+metrics:
+  enabled: true
+  serviceMonitor:
+    enabled: true
+    additionalLabels:
+      release: prometheus
+
+# Object-store plugin. Its minor is tied to velero's (plugin README
+# compatibility matrix): v1.10.x <-> 1.14, v1.11.x <-> 1.15, v1.12.x <-> 1.16,
+# v1.13.x <-> 1.17, v1.14.x <-> 1.18. Bump it in the same change as the chart.
+initContainers:
+  - name: velero-plugin-for-aws
+    image: velero/velero-plugin-for-aws:v1.14.4
+    imagePullPolicy: IfNotPresent
+    volumeMounts:
+      - mountPath: /target
+        name: plugins
+
+# Schedules - define automated backups
+schedules:
+  daily-backup:
+    disabled: false
+    schedule: "0 2 * * *"  # 2 AM daily
+    useOwnerReferencesInBackup: false
+    template:
+      ttl: "720h"  # 30 days
+      includedNamespaces:
+        - "*"
+      excludedNamespaces:
+        - velero
+        # Blockchain chain data is TB+ — re-syncing from peers is faster
+        # than restoring from backup. See roadmap item 6.
+        - bitcoin
+        - ethereum
+        # restore-validation's scratch copy of a workload that is already in
+        # the backup; backing it up would double-count and race its cleanup.
+        - velero-restore-test
+      storageLocation: b2
+      # Skip emptyDir volumes (#970). See configMaps.volume-policy below.
+      resourcePolicy:
+        kind: configmap
+        name: velero-volume-policy
+      # No volumeSnapshotLocations -- we use kopia FS-backup by default
+      # (see configuration.defaultVolumesToFsBackup above).
+
+  weekly-full-backup:
+    disabled: false
+    schedule: "0 3 * * 0"  # 3 AM every Sunday
+    useOwnerReferencesInBackup: false
+    template:
+      ttl: "2160h"  # 90 days
+      includedNamespaces:
+        - "*"
+      excludedNamespaces:
+        - velero
+        - bitcoin
+        - ethereum
+        - velero-restore-test
+      storageLocation: b2
+      resourcePolicy:
+        kind: configmap
+        name: velero-volume-policy
+      # No volumeSnapshotLocations -- see daily-backup above.
+
+# Volume policy referenced by both schedules (rendered as ConfigMap
+# `velero-volume-policy`). defaultVolumesToFsBackup sends every pod volume to
+# kopia, emptyDirs included: 186 of the 237 PodVolumeBackups on 2026-11-02,
+# 1.8 GiB of scratch (transcode dirs, /tmp, /dev/shm, CNPG scratch-data) and
+# ~45 min of serial node-agent time. An emptyDir dies with its pod, so it holds
+# nothing a restore needs, and these PVBs were the main source of
+# PartiallyFailed nights since the B2 cutover: a pod replaced during the window
+# leaves its queued PVBs pointing at a pod that no longer exists ("getting pod
+# …: not found", "expected one matching path … got 0") — all 11 errors on
+# 2026-11-02 were emptyDirs of the two hermes-agent pods. Volumes no policy
+# matches (PVCs, hostPath) keep the defaultVolumesToFsBackup behaviour.
+# Ad-hoc `velero backup create` does NOT get this policy unless given
+# `--resource-policies-configmap velero-volume-policy`. Velero fails a backup
+# whose policy ConfigMap is missing, so keep the name in step with the
+# schedules above.
+configMaps:
+  volume-policy:
+    # Required: the chart's NOTES.txt calls hasKey on every entry's labels.
+    labels: {}
+    data:
+      policy.yaml: |
+        version: v1
+        volumePolicies:
+          - conditions:
+              volumeTypes:
+                - emptyDir
+            action:
+              type: skip
+  # Rendered as velero-node-agent-config, passed to node-agent via
+  # nodeAgent.extraArgs above: data-mover pod resources (2026-12-04 OOM).
+  node-agent-config:
+    labels: {}
+    data:
+      node-agent-config.json: |
+        {
+          "podResources": {
+            "cpuRequest": "100m",
+            "cpuLimit": "1000m",
+            "memoryRequest": "256Mi",
+            "memoryLimit": "2Gi"
+          }
+        }
+
+# Disable CRD upgrade job (CRDs installed manually)
+upgradeCRDs: false
+cleanUpCRDs: false
+
+# Configure kubectl and other options
+kubectl:
+  image:
+    repository: rancher/kubectl
+    tag: v1.29.0
+
+# Backup configuration
+backupsEnabled: true
+# No CSI/volume snapshots -- we use kopia FS-backup
+# (configuration.defaultVolumesToFsBackup above). This also stops the
+# chart from rendering an empty VolumeSnapshotLocation CR.
+snapshotsEnabled: false

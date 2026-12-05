@@ -1,0 +1,281 @@
+apiVersion: batch/v1
+kind: CronJob
+metadata:
+  name: restore-validation
+  labels:
+    app.kubernetes.io/name: restore-validation
+    app.kubernetes.io/component: dr-testing
+spec:
+  schedule: {{ .Values.schedule | quote }}
+  successfulJobsHistoryLimit: {{ .Values.successfulJobsHistoryLimit }}
+  failedJobsHistoryLimit: {{ .Values.failedJobsHistoryLimit }}
+  concurrencyPolicy: Forbid
+  jobTemplate:
+    spec:
+      backoffLimit: 0
+      # Kyverno add-job-ttl would set 24h; keep the Job (and its log) for the
+      # 7-day window VeleroRestoreValidationFailed evaluates.
+      ttlSecondsAfterFinished: 604800
+      activeDeadlineSeconds: {{ .Values.restoreTimeout }}
+      template:
+        metadata:
+          labels:
+            app.kubernetes.io/name: restore-validation
+            app.kubernetes.io/component: dr-testing
+            app.kubernetes.io/part-of: velero
+        spec:
+          serviceAccountName: restore-validation
+          securityContext:
+            runAsNonRoot: true
+            runAsUser: 1000
+            runAsGroup: 1000
+            fsGroup: 1000
+            seccompProfile:
+              type: RuntimeDefault
+          restartPolicy: Never
+          containers:
+            - name: validate
+              image: {{ .Values.image }}
+              command: ["/bin/bash", "-c"]
+              args:
+                - |
+                  set -euo pipefail
+
+                  TARGET_NS="{{ .Values.targetNamespace }}"
+                  TEST_NS="{{ .Values.testNamespace }}"
+                  SOURCE_SCHEDULE="{{ .Values.sourceSchedule }}"
+                  LABEL_SELECTOR="{{ .Values.labelSelector }}"
+                  MAX_BACKUP_AGE_H="{{ .Values.maxBackupAgeHours }}"
+                  EXPECT_PV_DATA="{{ .Values.expectPvData }}"
+                  READY_TIMEOUT="{{ .Values.readyTimeout }}"
+                  TIMESTAMP=$(date +%Y%m%d-%H%M%S)
+                  RESTORE_NAME="restore-validation-${TIMESTAMP}"
+
+                  # The namespace delete below is cluster-wide RBAC; never let a
+                  # values typo point it at the source namespace.
+                  if [ "${TEST_NS}" = "${TARGET_NS}" ] || [ -z "${TEST_NS}" ]; then
+                    echo "ERROR: testNamespace must be set and differ from targetNamespace"
+                    exit 1
+                  fi
+
+                  cleanup() {
+                    echo ""
+                    echo "=== Cleanup ==="
+                    # Never delete the pod while node-agent is still writing into
+                    # its volume dir: velero 1.14 does not cancel an in-flight kopia
+                    # restore when the Restore goes away, and the write would
+                    # continue into the orphaned path on the node's root disk
+                    # (incident-2026-10-21-velero-pvr-completed-into-unmounted-volume).
+                    WAITED=0
+                    while [ ${WAITED} -lt 300 ]; do
+                      INFLIGHT=$(kubectl get podvolumerestores -n velero -l velero.io/restore-name="${RESTORE_NAME}" \
+                        -o jsonpath='{range .items[?(@.status.phase=="InProgress")]}{.metadata.name}{"\n"}{end}' 2>/dev/null | grep -c . || true)
+                      [ "${INFLIGHT}" -eq 0 ] && break
+                      echo "  waiting for ${INFLIGHT} in-flight PodVolumeRestore(s) before tearing down (${WAITED}s)"
+                      sleep 15; WAITED=$((WAITED + 15))
+                    done
+                    if [ "${INFLIGHT:-0}" -ne 0 ]; then
+                      echo "  WARNING: PodVolumeRestore still InProgress after 300s; node-agent may leak into /var/lib/kubelet/pods/<uid>/volumes on the node"
+                    fi
+                    kubectl delete restore -n velero "${RESTORE_NAME}" --ignore-not-found 2>/dev/null || true
+                    kubectl delete pvc -n "${TEST_NS}" --all --ignore-not-found --wait=false 2>/dev/null || true
+                    kubectl delete namespace "${TEST_NS}" --ignore-not-found --wait=false 2>/dev/null || true
+                    echo "Cleanup requested (namespace deletion is asynchronous)."
+                  }
+                  trap cleanup EXIT
+
+                  echo "=== Velero Restore Validation ${TIMESTAMP} ==="
+                  echo "Source: schedule '${SOURCE_SCHEDULE}', namespace '${TARGET_NS}', selector '${LABEL_SELECTOR:-<none>}'"
+                  echo "Target: namespace '${TEST_NS}'"
+
+                  # Step 1: newest restorable backup. PartiallyFailed is restorable
+                  # (one lost PodVolumeBackup does not void the rest, see #970);
+                  # Failed/InProgress backups have no manifest in the bucket.
+                  echo ""
+                  echo "Step 1: Finding latest restorable backup..."
+                  LATEST_BACKUP=""
+                  LATEST_PHASE=""
+                  while read -r name phase created; do
+                    [ -z "${name}" ] && continue
+                    case "${phase}" in
+                      Completed|PartiallyFailed) LATEST_BACKUP="${name}"; LATEST_PHASE="${phase}"; LATEST_CREATED="${created}" ;;
+                      *) echo "  skipping ${name} (${phase})" ;;
+                    esac
+                  done < <(kubectl get backups.velero.io -n velero \
+                    -l velero.io/schedule-name="${SOURCE_SCHEDULE}" \
+                    --sort-by=.metadata.creationTimestamp \
+                    -o jsonpath='{range .items[*]}{.metadata.name} {.status.phase} {.metadata.creationTimestamp}{"\n"}{end}')
+
+                  if [ -z "${LATEST_BACKUP}" ]; then
+                    echo "ERROR: No Completed/PartiallyFailed backup found for schedule '${SOURCE_SCHEDULE}'"
+                    exit 1
+                  fi
+                  # busybox date cannot parse ISO-8601; jq can.
+                  AGE_H=$(jq -n --arg t "${LATEST_CREATED}" '((now - ($t | fromdateiso8601)) / 3600 | floor)')
+                  echo "  Latest restorable: ${LATEST_BACKUP} (${LATEST_PHASE}, ${AGE_H}h old)"
+                  if [ "${AGE_H}" -gt "${MAX_BACKUP_AGE_H}" ]; then
+                    echo "ERROR: newest restorable backup is ${AGE_H}h old (limit ${MAX_BACKUP_AGE_H}h) — the schedule is not producing restorable backups"
+                    exit 1
+                  fi
+
+                  # Step 2: clean test namespace
+                  echo ""
+                  echo "Step 2: Preparing test namespace..."
+                  if ! kubectl delete namespace "${TEST_NS}" --ignore-not-found --wait=true --timeout=300s; then
+                    echo "ERROR: ${TEST_NS} still exists after 300s; velero would refuse to restore into a Terminating namespace"
+                    kubectl get namespace "${TEST_NS}" -o jsonpath='{.status.conditions}{"\n"}' 2>/dev/null || true
+                    exit 1
+                  fi
+                  sleep 5
+
+                  # Step 3: restore with PV data. includeClusterResources is left
+                  # unset on purpose: with `false` velero never visits the PV, so
+                  # the PVC keeps its spec.volumeName and sits Pending on a PV that
+                  # is bound to the live namespace. The resourceModifier moves the
+                  # PVC to the chart's nfs-scratch class (no archiveOnDelete) so the
+                  # copy is removed with the namespace instead of archived on the NAS.
+                  echo ""
+                  echo "Step 3: Creating Velero restore ${RESTORE_NAME}..."
+                  cat <<RESTORE_EOF | kubectl apply -f -
+                  apiVersion: velero.io/v1
+                  kind: Restore
+                  metadata:
+                    name: ${RESTORE_NAME}
+                    namespace: velero
+                  spec:
+                    backupName: ${LATEST_BACKUP}
+                    includedNamespaces:
+                      - ${TARGET_NS}
+                    namespaceMapping:
+                      ${TARGET_NS}: ${TEST_NS}
+                  {{- if .Values.labelSelector }}
+                    labelSelector:
+                      matchLabels:
+                  {{- range $pair := splitList "," .Values.labelSelector }}
+                  {{- $kv := splitList "=" $pair }}
+                        {{ index $kv 0 | quote }}: {{ index $kv 1 | quote }}
+                  {{- end }}
+                  {{- end }}
+                    excludedResources:
+                      - ingresses
+                      - servicemonitors
+                      - events
+                      - events.events.k8s.io
+                    restorePVs: true
+                    resourceModifier:
+                      kind: ConfigMap
+                      name: restore-validation-modifiers
+                  RESTORE_EOF
+
+                  # Step 4: wait for the restore
+                  echo ""
+                  echo "Step 4: Waiting for restore to complete..."
+                  TIMEOUT=900
+                  ELAPSED=0
+                  PHASE=""
+                  while [ ${ELAPSED} -lt ${TIMEOUT} ]; do
+                    PHASE=$(kubectl get restore -n velero "${RESTORE_NAME}" \
+                      -o jsonpath='{.status.phase}' 2>/dev/null || echo "Unknown")
+                    case "${PHASE}" in
+                      Completed|PartiallyFailed) echo "  Restore finished with phase: ${PHASE}"; break ;;
+                      Failed|FailedValidation)
+                        echo "ERROR: Restore ${PHASE}: $(kubectl get restore -n velero "${RESTORE_NAME}" -o jsonpath='{.status.failureReason}{.status.validationErrors}')"
+                        exit 1 ;;
+                    esac
+                    echo "  Phase: ${PHASE:-Pending} (${ELAPSED}s / ${TIMEOUT}s)..."
+                    sleep 15
+                    ELAPSED=$((ELAPSED + 15))
+                  done
+                  if [ ${ELAPSED} -ge ${TIMEOUT} ]; then
+                    echo "ERROR: Restore timed out after ${TIMEOUT}s"
+                    exit 1
+                  fi
+                  echo "  errors=$(kubectl get restore -n velero "${RESTORE_NAME}" -o jsonpath='{.status.errors}') warnings=$(kubectl get restore -n velero "${RESTORE_NAME}" -o jsonpath='{.status.warnings}')"
+
+                  # Step 5: resources landed
+                  echo ""
+                  echo "Step 5: Validating restored resources in '${TEST_NS}'..."
+                  ERRORS=0
+                  DEPLOYMENTS=$(kubectl get deployments -n "${TEST_NS}" --no-headers 2>/dev/null | wc -l)
+                  STATEFULSETS=$(kubectl get statefulsets -n "${TEST_NS}" --no-headers 2>/dev/null | wc -l)
+                  SERVICES=$(kubectl get services -n "${TEST_NS}" --no-headers 2>/dev/null | wc -l)
+                  PVCS=$(kubectl get pvc -n "${TEST_NS}" --no-headers 2>/dev/null | wc -l)
+                  echo "  Deployments: ${DEPLOYMENTS}  StatefulSets: ${STATEFULSETS}  Services: ${SERVICES}  PVCs: ${PVCS}"
+                  if [ $((DEPLOYMENTS + STATEFULSETS)) -eq 0 ]; then
+                    echo "  FAIL: no workloads restored"
+                    ERRORS=$((ERRORS + 1))
+                  fi
+
+                  # Step 6: PV data actually came back from the repository.
+                  # `Completed` with bytes is not proof on its own: node-agent writes
+                  # by host path and reports success even if the target pod was
+                  # replaced mid-restore and the bytes went into a dead pod's volume
+                  # dir (incident-2026-10-21). So also require the PVR's target pod
+                  # (same UID) to still exist, and the byte count to be within 1 %
+                  # of the source PodVolumeBackup's (kopia's snapshot and restore
+                  # totals differ by a few KB on a 2 GB volume — 2,845 B observed —
+                  # so exact equality is wrong; an empty volume is 0 %).
+                  if [ "${EXPECT_PV_DATA}" = "true" ]; then
+                    echo ""
+                    echo "Step 6: Validating PodVolumeRestores..."
+                    PVR_JSON=$(kubectl get podvolumerestores -n velero -l velero.io/restore-name="${RESTORE_NAME}" -o json)
+                    PVB_JSON=$(kubectl get podvolumebackups -n velero -l velero.io/backup-name="${LATEST_BACKUP}" -o json)
+                    LIVE_UIDS=$(kubectl get pods -n "${TEST_NS}" -o jsonpath='{range .items[*]}{.metadata.uid}{"\n"}{end}')
+                    PVR_TOTAL=$(echo "${PVR_JSON}" | jq '.items | length')
+                    PVR_OK=0
+                    # PVR pods live in TEST_NS, PVB pods in TARGET_NS; velero keeps the
+                    # pod name across the namespace mapping, so match on name+volume.
+                    while IFS=$'\t' read -r pod uid vol phase bytes total pvbtotal; do
+                      [ -z "${pod}" ] && continue
+                      status="OK"
+                      if [ "${phase}" != "Completed" ] || [ "${bytes}" -eq 0 ]; then status="FAIL phase=${phase}"
+                      elif ! grep -qx "${uid}" <<<"${LIVE_UIDS}"; then status="FAIL target pod ${uid} no longer exists (restore went into a dead pod's volume dir)"
+                      elif [ "${pvbtotal}" != "?" ] && [ $((bytes * 100)) -lt $((pvbtotal * 99)) ]; then status="FAIL restored ${bytes} B but the backup holds ${pvbtotal} B"
+                      fi
+                      [ "${status}" = "OK" ] && PVR_OK=$((PVR_OK + 1))
+                      echo "  ${pod}/${vol}: ${phase} ${bytes}/${total} bytes (backup: ${pvbtotal} B) ${status}"
+                    done < <(echo "${PVR_JSON}" | jq -r --slurpfile pvb <(printf '%s' "${PVB_JSON}") '
+                      .items[] | . as $r
+                      | ([$pvb[0].items[] | select(.spec.pod.name == $r.spec.pod.name and .spec.volume == $r.spec.volume) | .status.progress.totalBytes][0] // "?") as $src
+                      | [$r.spec.pod.name, $r.spec.pod.uid, $r.spec.volume, ($r.status.phase // "none"), ($r.status.progress.bytesDone // 0), ($r.status.progress.totalBytes // 0), $src]
+                      | @tsv')
+                    if [ "${PVR_TOTAL}" -eq 0 ]; then
+                      echo "  FAIL: no PodVolumeRestore was created — the backup carries no volume data for this selector"
+                      ERRORS=$((ERRORS + 1))
+                    elif [ "${PVR_OK}" -ne "${PVR_TOTAL}" ]; then
+                      echo "  FAIL: ${PVR_OK}/${PVR_TOTAL} PodVolumeRestores verified"
+                      ERRORS=$((ERRORS + 1))
+                    else
+                      echo "  OK: ${PVR_OK}/${PVR_TOTAL} volumes restored with data into live pods"
+                    fi
+                  fi
+
+                  # Step 7: the application starts on the restored data
+                  echo ""
+                  echo "Step 7: Waiting up to ${READY_TIMEOUT}s for restored pods to become Ready..."
+                  if kubectl wait pod -n "${TEST_NS}" --all --for=condition=Ready --timeout="${READY_TIMEOUT}s" 2>&1 | sed 's/^/  /'; then
+                    echo "  OK: all restored pods Ready"
+                  else
+                    echo "  FAIL: restored pods did not become Ready"
+                    kubectl get pods -n "${TEST_NS}" -o wide 2>/dev/null | sed 's/^/  /'
+                    ERRORS=$((ERRORS + 1))
+                  fi
+
+                  echo ""
+                  echo "=== Restore Validation Summary ==="
+                  echo "Backup:  ${LATEST_BACKUP} (${LATEST_PHASE}, ${AGE_H}h old)"
+                  echo "Restore: ${RESTORE_NAME}"
+                  if [ ${ERRORS} -gt 0 ]; then
+                    echo "Result: FAILED (${ERRORS} checks)"
+                    exit 1
+                  fi
+                  echo "Result: PASSED"
+
+              securityContext:
+                allowPrivilegeEscalation: false
+                readOnlyRootFilesystem: true
+                capabilities:
+                  drop:
+                    - ALL
+              resources:
+                {{- toYaml .Values.resources | nindent 16 }}

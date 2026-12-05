@@ -1,0 +1,9 @@
+apiVersion: metallb.io/v1beta1
+kind: IPAddressPool
+metadata:
+  name: local-addresspool
+  namespace: metallb-system
+spec:
+  addresses:
+    - 192.0.2.150-192.0.2.159
+  autoAssign: true

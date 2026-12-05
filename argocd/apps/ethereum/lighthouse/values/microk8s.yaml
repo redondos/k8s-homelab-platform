@@ -1,0 +1,88 @@
+# Lighthouse Configuration for MicroK8s
+# Lighthouse is a Rust-based Ethereum consensus layer client
+
+# Mode: beacon runs the beacon node, validator runs the validator client
+mode: beacon
+
+# Scaled to 0 — 2026-05-09: Lighthouse + Reth consuming too much CPU
+# on the single-node cluster. Scale back to 1 when needed.
+replicas: 0
+
+priorityClassName: blockchain
+
+# Image configuration
+# Pinned tag@digest (2026-11-04). `latest` was rejected by Kyverno
+# disallow-latest-tag (Enforce), so the pod could not be admitted on scale-up.
+# v8.3.2 is the minimum safe Hoodi release: it unschedules the cancelled Gloas
+# fork (v8.3.0/v8.3.1 would fork off at epoch 132352). Pair with reth >= v2.8.1.
+# First start migrates the DB to schema v32 (downgrade possible only pre-Gloas).
+image:
+  repository: sigp/lighthouse
+  tag: "v8.3.2@sha256:6b83ea5d5b5b183536d7dd45d1db1b6d4c8aa038eb7bbd0f336a2e175e9fe28a"
+  pullPolicy: IfNotPresent
+
+# Extra arguments to pass to lighthouse beacon
+extraArgs:
+  - --network=hoodi
+  # Engine API connection to Reth
+  - --execution-endpoint=http://reth:8551
+  # Checkpoint sync for fast sync
+  - --checkpoint-sync-url=https://hoodi.beaconstate.ethstaker.cc
+
+# JWT secret - must match Reth's JWT
+jwt: REPLACE_WITH_32_BYTE_HEX_SECRET
+# Security context — merges with chart defaults (fsGroup/runAsUser 10001, runAsNonRoot: true)
+# Pod-level seccomp only: ethpandaops/lighthouse 0.2.3 does not define/consume
+# `containerSecurityContext`, so it would render nothing (see reth for the
+# container-level equivalent, which the chart does support).
+securityContext:
+  seccompProfile:
+    type: RuntimeDefault
+
+# Persistence for beacon chain data
+persistence:
+  enabled: true
+  storageClassName: microk8s-hostpath
+  size: 50Gi
+  accessModes:
+    - ReadWriteOnce
+
+# Resource configuration
+resources:
+  requests:
+    cpu: 500m
+    memory: 4Gi
+  limits:
+    cpu: 2000m
+    memory: 8Gi
+
+# P2P port
+p2pPort: 9000
+
+# HTTP API port
+httpPort: 5052
+
+# Metrics port
+metricsPort: 5054
+
+# Monitoring integration
+serviceMonitor:
+  enabled: true
+  interval: 30s
+  scrapeTimeout: 10s
+  labels:
+    release: prometheus
+
+# Optional: Enable P2P NodePort for external connectivity
+# p2pNodePort:
+#   enabled: true
+#   port: 31001
+
+# Optional: Ingress for HTTP API access
+# ingress:
+#   enabled: true
+#   annotations:
+#     kubernetes.io/ingress.class: public
+#   hosts:
+#     - host: lighthouse.example.home
+#       paths: ["/"]

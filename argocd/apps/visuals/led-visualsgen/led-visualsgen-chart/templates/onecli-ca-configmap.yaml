@@ -1,0 +1,30 @@
+{{- /*
+The OneCLI gateway's CA. Not a secret — it is a public certificate — but the
+pod has to trust it, because an authenticated agent's CONNECTs are always
+MITM'd (the gateway forces interception so it can turn upstream 401s into
+actionable errors; docs/plans/onecli-credential-gateway.md).
+
+SSL_CERT_FILE points Python's default TLS context here. That is safe to do
+globally in this pod because the only TLS it speaks is to GitHub through the
+gateway: the panels are plain HTTP on the LAN leg, and nothing else dials out.
+*/ -}}
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: led-visualsgen-onecli-ca
+  namespace: {{ .Release.Namespace }}
+  labels:
+    app.kubernetes.io/name: led-visualsgen
+data:
+  ca-bundle.pem: |
+    -----BEGIN CERTIFICATE-----
+    MIIBqjCCAVGgAwIBAgIUBkdNz7igyXDIQGu3WdWxulohWDMwCgYIKoZIzj0EAwIw
+    MzEgMB4GA1UEAwwXT25lQ0xJIExvY2FsIEdhdGV3YXkgQ0ExDzANBgNVBAoMBk9u
+    ZUNMSTAeFw0yNjA4MTQyMTM0NDRaFw0zNjA4MTEyMTM0NDRaMDMxIDAeBgNVBAMM
+    F09uZUNMSSBMb2NhbCBHYXRld2F5IENBMQ8wDQYDVQQKDAZPbmVDTEkwWTATBgcq
+    hkjOPQIBBggqhkjOPQMBBwNCAATIopiPHNqbyJAEr0xLcgth/Kc/N+5XMuV6tRB+
+    nf9Wlb8LOlrOpGpIdypTfOe2XX06K/bXZTnEryx46IZvovUGo0MwQTAPBgNVHQ8B
+    Af8EBQMDBwYAMB0GA1UdDgQWBBTxdwRNtldiYzh++ZRsd4h31Ahd9TAPBgNVHRMB
+    Af8EBTADAQH/MAoGCCqGSM49BAMCA0cAMEQCIG8Vv3DUVIU34BfkMiSGN3WNKq2N
+    eLRvOOE8AuSCmO6JAiAjs9iYVdEIbeo1RlnDL1KTL3tDok4TibrDbw87PzfVqg==
+    -----END CERTIFICATE-----

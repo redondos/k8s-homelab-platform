@@ -1,0 +1,98 @@
+apiVersion: postgresql.cnpg.io/v1
+kind: Cluster
+metadata:
+  name: home-assistant-psql
+  namespace: home-assistant
+  annotations:
+    # Never let ArgoCD prune this Cluster. On 2026-08-17 a cross-Application
+    # move of plex/psql let plex-plex-resources prune the Cluster even though
+    # the tracking-id had already flipped; CNPG then deleted the PVC and the
+    # PV reclaimPolicy (Delete at the time) destroyed the data. See
+    # docs/operations/incident-2026-08-17-plex-psql-pruned.md
+    argocd.argoproj.io/sync-options: Delete=false,Prune=false
+spec:
+  instances: 1
+  enableSuperuserAccess: true
+  superuserSecret:
+    name: home-assistant-psql-superuser
+  backup:
+    barmanObjectStore:
+      # NO TRAILING SLASH — it silently broke retention for months. barman joins
+      # this with the server name when it lists for deletion, so a trailing slash
+      # produced `.../{name}//{name}/...`. S3 tolerates the doubled separator;
+      # MinIO rejects it with `XMinioInvalidObjectName: Object name contains
+      # unsupported characters`, so barman-cloud-backup-delete exited 4 on every
+      # run since March while writes (which normalise the path) kept working.
+      # CNPG logged the error and carried on, so `retentionPolicy` below was never
+      # enforced: langfuse-psql reached 138 base backups, plex 113, n8n 111, and
+      # cnpg-backups grew to 1223 GB. Verified 2026-08-17 by reproducing the error
+      # with a `//` prefix and dry-running the delete with the corrected path.
+      destinationPath: s3://cnpg-backups/home-assistant/home-assistant-psql
+      # gzip, added 2026-08-17. Every segment was stored raw at 16 MB before this:
+      # buzz-psql alone had 55 GB of WAL for a nine-day-old cluster. Verified against
+      # CNPG source that changing barmanObjectStore does NOT restart the pod —
+      # checkPodSpecIsOutdated/ComparePodSpecs never inspect spec.backup — and that
+      # barman detects compression per file by extension (ALLOWED_COMPRESSIONS in
+      # cloud.py), so pre-existing uncompressed segments and new .gz ones coexist and
+      # restore fine. Applies to NEW segments only; the old ones age out via
+      # retention, which works again as of the trailing-slash fix above.
+      wal:
+        compression: gzip
+      endpointURL: http://minio.minio.svc.cluster.local:9000
+      s3Credentials:
+        accessKeyId:
+          name: minio-backup-credentials
+          key: ACCESS_KEY_ID
+        secretAccessKey:
+          name: minio-backup-credentials
+          key: SECRET_ACCESS_KEY
+    retentionPolicy: "30d"
+  monitoring:
+    enablePodMonitor: true
+  # Explicit memory budget. A Cluster with no `resources` block is NOT
+  # unlimited: Kyverno's `add-default-resources` injects 128Mi/512Mi into the
+  # postgres container at admission, and that is what this pod has been
+  # running under since 2026-06-02. Measured over 30 d under that cap
+  # (2026-10-19): median 115 MiB, p99 135 MiB, max 233 MiB.
+  #
+  # Sized for what the `postgresql.parameters` below ask for, not for today's
+  # idle curve: shared_buffers 256MB + maintenance_work_mem 128MB + a few
+  # work_mem 16MB sorts already exceeds 512Mi on a vacuum during a history
+  # query, and the recorder is currently *not* writing here at all (#943) —
+  # once it is, the curve rises. 1Gi matches the other clusters. The request
+  # is pinned to shared_buffers: CNPG's admission webhook rejects any request
+  # below it ("Memory request is lower than PostgreSQL `shared_buffers`
+  # value"), so the median-tracking request the other clusters use is not
+  # available here. No CPU limit.
+  # docs/operations/incident-2026-10-13-buzz-psql-oom-silent.md (#1108)
+  resources:
+    requests:
+      cpu: 100m
+      memory: 256Mi
+    limits:
+      memory: 1Gi
+  storage:
+    # ~200 MB current SQLite; 10 Gi gives plenty of headroom for 30-day history
+    # and long-term statistics tables under a Postgres-native recorder.
+    size: 10Gi
+    # Retain-by-default class: a deleted PVC leaves the PV and its data on
+    # disk. microk8s-hostpath is reclaimPolicy: Delete, which is how the
+    # 2026-08-17 prune destroyed this estate's *arr databases.
+    # See argocd/storage/storageclasses/resources/microk8s-hostpath-retain.yaml
+    storageClass: microk8s-hostpath-retain
+  bootstrap:
+    initdb:
+      database: homeassistant
+      owner: homeassistant
+      secret:
+        name: home-assistant-psql-user
+  postgresql:
+    parameters:
+      # Tuned for HA recorder write pattern: many small inserts from the
+      # state-machine, occasional heavy reads from usage_prediction /
+      # history queries. Values calibrated for a single 10 Gi PV instance.
+      shared_buffers: "256MB"
+      effective_cache_size: "768MB"
+      work_mem: "16MB"
+      maintenance_work_mem: "128MB"
+      wal_compression: "on"

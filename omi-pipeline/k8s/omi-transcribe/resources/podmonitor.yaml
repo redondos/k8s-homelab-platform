@@ -1,0 +1,21 @@
+# Scrape omi-worker's ops port (9090/metrics): chunk results, audio seconds,
+# speech API time, speakers matched/unmatched, inbox backlog. Counts only,
+# never names or text. Feeds the "Omi transcribe" dashboard and the alerts in
+# prometheusrule.yaml.
+apiVersion: monitoring.coreos.com/v1
+kind: PodMonitor
+metadata:
+  name: omi-worker
+  namespace: omi
+  labels:
+    release: prometheus
+    app.kubernetes.io/name: omi-worker
+    app.kubernetes.io/part-of: omi
+spec:
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: omi-worker
+  podMetricsEndpoints:
+    - port: metrics
+      path: /metrics
+      interval: 30s

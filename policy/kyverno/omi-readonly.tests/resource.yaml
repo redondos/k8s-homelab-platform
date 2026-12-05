@@ -1,0 +1,164 @@
+# Test resources for omi-readonly and omi-readonly-ephemeral.
+---
+# Compliant: the PR 4 shape, PVC source and mount both readOnly.
+apiVersion: v1
+kind: Pod
+metadata:
+  name: omi-compliant
+  namespace: agent-reader
+spec:
+  containers:
+    - name: gateway
+      image: docker.io/example/agent:v2026.8.31
+      volumeMounts:
+        - name: omi
+          mountPath: /opt/data/omi
+          readOnly: true
+  volumes:
+    - name: omi
+      persistentVolumeClaim:
+        claimName: omi-readonly
+        readOnly: true
+---
+# PVC source not readOnly (the mount is). Fails validation 0.
+apiVersion: v1
+kind: Pod
+metadata:
+  name: omi-volume-not-ro
+  namespace: agent-reader
+spec:
+  containers:
+    - name: gateway
+      image: docker.io/example/agent:v2026.8.31
+      volumeMounts:
+        - name: omi
+          mountPath: /opt/data/omi
+          readOnly: true
+  volumes:
+    - name: omi
+      persistentVolumeClaim:
+        claimName: omi-readonly
+---
+# Mount not readOnly, under a volume name other than "omi": the rule
+# follows the claim, not the name. Fails validation 1.
+apiVersion: v1
+kind: Pod
+metadata:
+  name: omi-mount-not-ro-renamed
+  namespace: agent-reader
+spec:
+  containers:
+    - name: gateway
+      image: docker.io/example/agent:v2026.8.31
+      volumeMounts:
+        - name: transcripts
+          mountPath: /opt/data/omi
+  volumes:
+    - name: transcripts
+      persistentVolumeClaim:
+        claimName: omi-readonly
+        readOnly: true
+---
+# Init container mount not readOnly. Fails validation 2.
+apiVersion: v1
+kind: Pod
+metadata:
+  name: omi-init-not-ro
+  namespace: agent-reader
+spec:
+  initContainers:
+    - name: init
+      image: docker.io/library/busybox:1.37.0
+      volumeMounts:
+        - name: omi
+          mountPath: /opt/data/omi
+          readOnly: false
+  containers:
+    - name: gateway
+      image: docker.io/example/agent:v2026.8.31
+  volumes:
+    - name: omi
+      persistentVolumeClaim:
+        claimName: omi-readonly
+        readOnly: true
+---
+# Ephemeral container mount readOnly.
+apiVersion: v1
+kind: Pod
+metadata:
+  name: omi-ephemeral-compliant
+  namespace: agent-reader
+spec:
+  containers:
+    - name: gateway
+      image: docker.io/example/agent:v2026.8.31
+  ephemeralContainers:
+    - name: debugger
+      image: docker.io/library/busybox:1.37.0
+      volumeMounts:
+        - name: omi
+          mountPath: /opt/data/omi
+          readOnly: true
+  volumes:
+    - name: omi
+      persistentVolumeClaim:
+        claimName: omi-readonly
+        readOnly: true
+---
+# Ephemeral container mount not readOnly: only the ephemeral policy fails it.
+apiVersion: v1
+kind: Pod
+metadata:
+  name: omi-ephemeral-not-ro
+  namespace: agent-reader
+spec:
+  containers:
+    - name: gateway
+      image: docker.io/example/agent:v2026.8.31
+  ephemeralContainers:
+    - name: debugger
+      image: docker.io/library/busybox:1.37.0
+      volumeMounts:
+        - name: omi
+          mountPath: /opt/data/omi
+  volumes:
+    - name: omi
+      persistentVolumeClaim:
+        claimName: omi-readonly
+        readOnly: true
+---
+# Unrelated PVC with a writable mount named "omi": allowed.
+apiVersion: v1
+kind: Pod
+metadata:
+  name: omi-other-claim
+  namespace: agent-reader
+spec:
+  containers:
+    - name: gateway
+      image: docker.io/example/agent:v2026.8.31
+      volumeMounts:
+        - name: omi
+          mountPath: /opt/data/omi
+  volumes:
+    - name: omi
+      persistentVolumeClaim:
+        claimName: hermes-agent-data
+---
+# Outside agent-reader: not matched.
+apiVersion: v1
+kind: Pod
+metadata:
+  name: omi-other-ns
+  namespace: default
+spec:
+  containers:
+    - name: gateway
+      image: docker.io/example/agent:v2026.8.31
+      volumeMounts:
+        - name: omi
+          mountPath: /opt/data/omi
+  volumes:
+    - name: omi
+      persistentVolumeClaim:
+        claimName: omi-readonly

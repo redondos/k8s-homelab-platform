@@ -1,0 +1,6 @@
+name: prometheus
+namespace: observability
+helmRepo: https://prometheus-community.github.io/helm-charts
+chart: kube-prometheus-stack
+version: 94.4.2
+valuesPath: argocd/observability/prometheus/values/microk8s.yaml

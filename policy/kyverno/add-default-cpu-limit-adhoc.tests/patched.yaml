@@ -1,0 +1,62 @@
+---
+apiVersion: v1
+kind: Pod
+metadata:
+  name: adhoc-no-cpu
+  namespace: media
+spec:
+  containers:
+    - name: app
+      image: busybox:1.36
+      resources:
+        requests:
+          cpu: 100m
+        limits:
+          cpu: "2"
+
+---
+apiVersion: v1
+kind: Pod
+metadata:
+  name: adhoc-request-500m
+  namespace: media
+spec:
+  containers:
+    - name: app
+      image: busybox:1.36
+      resources:
+        requests:
+          cpu: 500m
+        limits:
+          cpu: "2"
+
+---
+apiVersion: v1
+kind: Pod
+metadata:
+  name: adhoc-request-8
+  namespace: default
+spec:
+  containers:
+    - name: app
+      image: busybox:1.36
+      resources:
+        requests:
+          cpu: "8"
+        limits:
+          cpu: "8"
+
+---
+apiVersion: v1
+kind: Pod
+metadata:
+  name: adhoc-limit-set
+  namespace: media
+spec:
+  containers:
+    - name: app
+      image: busybox:1.36
+      resources:
+        limits:
+          cpu: "1"
+

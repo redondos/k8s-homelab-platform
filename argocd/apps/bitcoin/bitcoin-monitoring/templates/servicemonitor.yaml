@@ -1,0 +1,18 @@
+apiVersion: monitoring.coreos.com/v1
+kind: ServiceMonitor
+metadata:
+  name: bitcoin-core
+  labels:
+    release: prometheus
+spec:
+  endpoints:
+  - port: metrics
+    interval: 30s
+    path: /metrics
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: bitcoin-core
+      app.kubernetes.io/instance: bitcoin-core
+  namespaceSelector:
+    matchNames:
+    - bitcoin

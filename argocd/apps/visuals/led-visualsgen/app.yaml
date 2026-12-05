@@ -1,0 +1,8 @@
+# led-visualsgen — bakes GIF loops for two MatrixPortal LED panels (M4 64x32 and
+# S3 64x64) and serves them over HTTP. The panels hold a connection to /p/<id>/stream
+# for push-based updates when patterns change (no polling). hermes POSTs to /pattern,
+# the web UI is at /. Discovered by the apps-from-local-charts ApplicationSet (chartPath + valuesPath).
+name: led-visualsgen
+namespace: visuals
+chartPath: argocd/visuals/led-visualsgen/led-visualsgen-chart
+valuesPath: argocd/visuals/led-visualsgen/values/microk8s.yaml

@@ -1,0 +1,132 @@
+---
+# Policy 0: Allow egress to Kubernetes API server (must precede deny-private)
+# All Kyverno controllers (admission, background, cleanup, reports) need
+# continuous access to the K8s API for watching and mutating resources.
+apiVersion: crd.projectcalico.org/v1
+kind: GlobalNetworkPolicy
+metadata:
+  name: kyverno-allow-kube-api
+spec:
+  namespaceSelector: kubernetes.io/metadata.name == 'kyverno'
+  order: 40
+  types:
+    - Egress
+  egress:
+    - action: Allow
+      protocol: TCP
+      destination:
+        nets:
+          - 198.51.100.3/32
+        ports:
+          - 16443
+---
+# Policy A: Deny all TCP to private networks except approved in-cluster ports
+# Order 50 runs before the allow policy below — defense-in-depth.
+# Kyverno needs intra-namespace communication between its four controllers
+# and access to the API server (already allowed at order 40).
+apiVersion: crd.projectcalico.org/v1
+kind: GlobalNetworkPolicy
+metadata:
+  name: kyverno-deny-private
+spec:
+  namespaceSelector: kubernetes.io/metadata.name == 'kyverno'
+  order: 50
+  types:
+    - Egress
+  egress:
+    - action: Deny
+      protocol: TCP
+      destination:
+        nets:
+          - 10.0.0.0/8
+          - 172.16.0.0/12
+          - 192.168.0.0/16
+        notPorts:
+          - 53
+          - 8000
+          - 9443
+---
+# Policy B: Allowlist for approved traffic
+# Egress:
+#   - DNS (kube-dns)
+#   - HTTPS (TCP 443, public internet) for container image registry lookups
+#     when verifying image signatures or pulling policy context
+#   - Intra-namespace for controller intercommunication (metrics 8000,
+#     webhooks 9443)
+# Ingress:
+#   - K8s API server -> admission controller webhook (port 9443)
+#   - K8s API server -> cleanup controller webhook (port 9443)
+#   - Prometheus metrics scraping from observability namespace (port 8000)
+#   - Intra-namespace for controller intercommunication
+apiVersion: crd.projectcalico.org/v1
+kind: GlobalNetworkPolicy
+metadata:
+  name: kyverno-allow
+spec:
+  namespaceSelector: kubernetes.io/metadata.name == 'kyverno'
+  order: 100
+  types:
+    - Egress
+    - Ingress
+  egress:
+    # DNS
+    - action: Allow
+      protocol: UDP
+      destination:
+        selector: k8s-app == 'kube-dns'
+        namespaceSelector: kubernetes.io/metadata.name == 'kube-system'
+        ports:
+          - 53
+    # HTTPS — container registries for image verification policies (public internet)
+    - action: Allow
+      protocol: TCP
+      destination:
+        notNets:
+          - 10.0.0.0/8
+          - 172.16.0.0/12
+          - 192.168.0.0/16
+        ports:
+          - 443
+    # Intra-namespace: controller metrics
+    - action: Allow
+      protocol: TCP
+      destination:
+        namespaceSelector: kubernetes.io/metadata.name == 'kyverno'
+        ports:
+          - 8000
+    # Intra-namespace: webhook ports
+    - action: Allow
+      protocol: TCP
+      destination:
+        namespaceSelector: kubernetes.io/metadata.name == 'kyverno'
+        ports:
+          - 9443
+  ingress:
+    # K8s API server -> admission controller + cleanup controller webhooks
+    # The API server calls Kyverno's mutating/validating webhooks on 9443.
+    # Source is the host network (API server IP) — allow from any source
+    # on the webhook port since the API server may originate from the
+    # node IP or service CIDR depending on kube-proxy mode.
+    - action: Allow
+      protocol: TCP
+      destination:
+        ports:
+          - 9443
+    # Prometheus metrics scraping from observability namespace
+    # All four controllers expose metrics on port 8000.
+    - action: Allow
+      protocol: TCP
+      source:
+        namespaceSelector: kubernetes.io/metadata.name == 'observability'
+      destination:
+        ports:
+          - 8000
+    # Intra-namespace: controller intercommunication
+    - action: Allow
+      protocol: TCP
+      source:
+        namespaceSelector: kubernetes.io/metadata.name == 'kyverno'
+      destination:
+        ports:
+          - 8000
+          - 9443

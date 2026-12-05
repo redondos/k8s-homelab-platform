@@ -1,0 +1,228 @@
+deploymentMode: SingleBinary
+
+loki:
+  auth_enabled: false
+  commonConfig:
+    replication_factor: 1
+  storage:
+    type: s3
+    bucketNames:
+      chunks: loki-chunks
+      ruler: loki-ruler
+      admin: loki-admin
+    s3:
+      endpoint: http://minio.minio:9000
+      # accessKeyId is the MinIO service-account username — not secret.
+      accessKeyId: loki
+      # secretAccessKey is injected at pod start via singleBinary.extraEnvFrom
+      # (Secret loki-minio-credentials) and expanded at runtime by
+      # -config.expand-env=true (see singleBinary.extraArgs below).
+      secretAccessKey: ${LOKI_MINIO_SECRET_KEY}
+      s3ForcePathStyle: true
+      # MinIO runs as an in-cluster service over plain HTTP (no TLS
+      # configured). insecure: true disables S3 client TLS for this
+      # cluster-internal endpoint only. Remove when MinIO TLS is enabled
+      # (issue #204).
+      insecure: true
+  schemaConfig:
+    configs:
+      - from: 2024-04-01
+        store: tsdb
+        object_store: s3
+        schema: v13
+        index:
+          prefix: index_
+          period: 24h
+  # singleBinary has no podSecurityContext key of its own; the pod-level
+  # security context for the StatefulSet is loki.podSecurityContext.
+  podSecurityContext:
+    seccompProfile:
+      type: RuntimeDefault
+
+  # Ruler — log-based alerting (Loki's equivalent of PrometheusRule).
+  #
+  # Nothing here is chart default. Two independent defaults had to be
+  # overridden, and getting either wrong loads zero rules SILENTLY (the ruler
+  # reports `groups: []` and no error anywhere):
+  #
+  # 1. `storage`. The chart's `loki.rulerStorageConfig` helper derives the
+  #    ruler store from `loki.storage` above, so with S3 configured it emits
+  #    `type: s3, bucketnames: loki-ruler` — the ruler then reads rules from
+  #    the MinIO bucket and ignores the filesystem entirely. But rules in this
+  #    repo arrive as labelled ConfigMaps written to disk by the `loki-sc-rules`
+  #    sidecar, so the store MUST be local. `loki.rulerConfig` is merged over
+  #    the derived block with mergeOverwrite, so setting `type: local` wins
+  #    (the now-inert derived `s3:` sub-block is left behind in the rendered
+  #    config — harmless, `type` is what selects the backend).
+  # 2. The tenant directory. Loki's local ruler store reads
+  #    `<directory>/<tenant>/`, and with `auth_enabled: false` the synthesized
+  #    tenant is literally `fake`. The sidecar writes flat into its FOLDER, so
+  #    `sidecar.rules.folder` is set to `/rules/fake` below to match. Leaving
+  #    the chart default (`/rules`) puts the files exactly one directory above
+  #    where the ruler looks.
+  #
+  # `rule_path` is scratch space and MUST NOT be `/rules` (the default), which
+  # would collide with the sidecar's directory; /var/loki is the PVC mount.
+  # See docs/infrastructure/loki.md.
+  rulerConfig:
+    storage:
+      type: local
+      local:
+        directory: /rules
+    rule_path: /var/loki/rules-tmp
+    alertmanager_url: http://prometheus-kube-prometheus-alertmanager.observability.svc.cluster.local:9093
+    enable_alertmanager_v2: true
+    # Exposes /loki/api/v1/rules for verification (`groups: []` vs the loaded
+    # group is the only way to tell a silent load failure from a quiet system).
+    enable_api: true
+    evaluation_interval: 1m
+
+gateway:
+  enabled: true
+  podLabels:
+    app.kubernetes.io/part-of: observability
+  # Pin gateway to nginx-unprivileged 1.30.1-alpine (patched for CVE-2026-42945 / NGINX Rift).
+  # Chart default is 1.29-alpine (affected). Remove this override once the chart default
+  # catches up to a patched version (≥1.30.1 or ≥1.31.0).
+  image:
+    tag: 1.30.1-alpine
+  # Single-node cluster: use Recreate so the old gateway is removed before the
+  # replacement pod is scheduled, avoiding deadlock with the chart's default
+  # hard anti-affinity.
+  deploymentStrategy:
+    type: Recreate
+  podSecurityContext:
+    seccompProfile:
+      type: RuntimeDefault
+  resources:
+    requests:
+      cpu: 50m
+      memory: 64Mi
+    limits:
+      memory: 128Mi
+  ingress:
+    enabled: true
+    ingressClassName: public
+    annotations:
+      nginx.ingress.kubernetes.io/ssl-redirect: "false"
+    hosts:
+      - host: loki.example.home
+        paths:
+          - path: /
+            pathType: Prefix
+    tls: []
+
+read:
+  replicas: 0
+  persistence:
+    enabled: false
+
+write:
+  replicas: 0
+  persistence:
+    enabled: false
+
+backend:
+  replicas: 0
+  persistence:
+    enabled: false
+
+# Disable caches to save resources
+chunksCache:
+  enabled: false
+
+resultsCache:
+  enabled: false
+
+singleBinary:
+  replicas: 1
+  # Enable environment-variable expansion in the Loki config so
+  # ${LOKI_MINIO_SECRET_KEY} in loki.storage.s3 above is resolved at pod
+  # start. `loki.extraArgs` is NOT a chart key in grafana/loki 6.x — in
+  # SingleBinary mode only `singleBinary.extraArgs` reaches the container
+  # args (templates/single-binary/statefulset.yaml).
+  extraArgs:
+    - -config.expand-env=true
+  extraEnvFrom:
+    # Injects LOKI_MINIO_SECRET_KEY from the SopsSecret-managed Secret.
+    # Source: argocd/observability/loki/secrets/loki-minio-credentials.yaml.example
+    - secretRef:
+        name: loki-minio-credentials
+  resources:
+    requests:
+      cpu: 100m
+      memory: 256Mi
+    limits:
+      memory: 1Gi
+  persistence:
+    enabled: true
+    size: 10Gi
+    storageClass: microk8s-hostpath
+
+ingester:
+  persistence:
+    enabled: false
+
+querier:
+  persistence:
+    enabled: false
+
+# Enable Prometheus ServiceMonitor for Loki metrics scraping.
+# Loki exposes metrics at :3100/metrics (singleBinary mode).
+# Labels match the kube-prometheus-stack ServiceMonitor selector used by
+# all other ServiceMonitors in the observability namespace (release: prometheus).
+monitoring:
+  serviceMonitor:
+    enabled: true
+    labels:
+      release: prometheus
+    interval: 60s
+    # Loki exposes a /ready endpoint; skip the self-monitoring rules and
+    # dashboards (those require the Grafana datasource, already configured).
+    metricsInstance:
+      enabled: false
+  selfMonitoring:
+    enabled: false
+    grafanaAgent:
+      installOperator: false
+  lokiCanary:
+    enabled: false
+
+# Rules sidecar (kiwigrid/k8s-sidecar, container "loki-sc-rules").
+# Chart default is resources: {} (none), which the cluster's Kyverno
+# require-resource-limits ClusterPolicy (Enforce) rejects on pod admission —
+# blocking every StatefulSet roll with FailedCreate. The running pod predated
+# the policy, so the gap stayed hidden until the pod was restarted. Memory
+# request+limit are mandatory; mirror the repo convention of cpu request only
+# (no cpu limit). See docs/infrastructure/loki.md.
+sidecar:
+  resources:
+    requests:
+      cpu: 25m
+      memory: 48Mi
+    limits:
+      memory: 96Mi
+  # MicroK8s CA cert lacks the keyUsage extension, which k8s-sidecar >= 1.28
+  # rejects: its Python 3.13 base enables OpenSSL strict X.509 validation by
+  # default, so EVERY watch against the API server dies with
+  # `SSLCertVerificationError: CA cert does not include key usage extension`.
+  # Safe to skip — this is in-cluster traffic to 10.152.183.1. Same setting,
+  # same image (kiwigrid/k8s-sidecar:1.30.10) and same reasoning as
+  # `sidecar.skipTlsVerify` in argocd/observability/grafana/values/microk8s.yaml.
+  #
+  # WITHOUT THIS THE RULES SIDECAR IS INERT AND SAYS SO ONLY IN ITS OWN LOG:
+  # it still starts, still creates the rules folder, and still reports Ready,
+  # so loki-0 goes 2/2 with the ruler loading zero rules. Discovered exactly
+  # that way while landing the first Loki alert rule — the sidecar had never
+  # delivered a ConfigMap, and nothing noticed because nothing had ever used
+  # it. See docs/infrastructure/loki.md.
+  skipTlsVerify: true
+  rules:
+    # MUST stay in sync with `loki.rulerConfig.storage.local.directory` above,
+    # plus the `fake` tenant segment Loki's local ruler store appends when
+    # `auth_enabled: false`. Chart default is `/rules`, which writes the files
+    # one level above where the ruler reads and loads nothing, silently.
+    folder: /rules/fake
+    # Chart defaults, restated because the rule ConfigMaps must carry them:
+    # label `loki_rule` (any value), watched in this namespace only.
+    label: loki_rule

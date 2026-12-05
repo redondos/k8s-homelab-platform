@@ -1,0 +1,71 @@
+# Kyverno configuration for MicroK8s
+
+# Chart 3.9 defaults every Kyverno image to reg.kyverno.io. Pin ghcr.io, which
+# the node already pulls kyverno images from; v1.19.2 digests are identical on
+# both registries (crane digest, 2026-11-04). global.image.registry wins over
+# each component's defaultRegistry but not over an explicit image.registry.
+global:
+  image:
+    registry: ghcr.io
+
+# Enable default policies
+config:
+  # Exclude kyverno namespace from policies
+  excludeKyvernoNamespace: true
+
+# Admission controller configuration
+admissionController:
+  priorityClassName: infra-critical
+  replicas: 1
+  container:
+    resources:
+      limits:
+        memory: 512Mi
+      requests:
+        cpu: 100m
+        memory: 256Mi
+
+# Background controller
+backgroundController:
+  priorityClassName: infra-critical
+  replicas: 1
+  resources:
+    limits:
+      memory: 256Mi
+    requests:
+      cpu: 50m
+      memory: 128Mi
+
+# Cleanup controller
+cleanupController:
+  priorityClassName: infra-critical
+  replicas: 1
+  resources:
+    limits:
+      memory: 256Mi
+    requests:
+      cpu: 50m
+      memory: 128Mi
+
+# Reports controller
+reportsController:
+  priorityClassName: infra-critical
+  replicas: 1
+  resources:
+    limits:
+      memory: 1Gi
+    requests:
+      cpu: 50m
+      memory: 256Mi
+  # Read access to PersistentVolumes, so the PV guards (omi-nfs-guard,
+  # icloud-mirror-pv-guard) can background-scan and produce PolicyReport rows.
+  # The chart grants get/list/watch on each extra resource. Without it a CEL
+  # policy with background enabled goes not-ready (RBACPermissionsGranted)
+  # (#2168, incident-2026-11-23-kyverno-cel-cutover-stalled).
+  rbac:
+    clusterRole:
+      extraResources:
+        - apiGroups:
+            - ""
+          resources:
+            - persistentvolumes

@@ -1,0 +1,6 @@
+name: tempo
+namespace: observability
+helmRepo: https://grafana.github.io/helm-charts
+chart: tempo
+version: 1.24.4
+valuesPath: argocd/observability/tempo/values/microk8s.yaml

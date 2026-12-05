@@ -1,0 +1,54 @@
+apiVersion: policies.kyverno.io/v1
+kind: ValidatingPolicy
+metadata:
+  name: audit-single-replica-surge-pvc
+  annotations:
+    # Wave -1: applied before the wave-0 prune of the legacy ClusterPolicy
+    # objects in the #2077 cutover, so enforcement never lapses.
+    argocd.argoproj.io/sync-wave: "-1"
+    policies.kyverno.io/title: Single-replica Deployment with a PVC rolls with surge
+    policies.kyverno.io/category: Best Practices
+    policies.kyverno.io/severity: medium
+    policies.kyverno.io/description: >-
+      A single-replica Deployment that mounts a PersistentVolumeClaim and rolls
+      with RollingUpdate and maxSurge > 0 briefly runs two pods on the same
+      data during every rollout. On a single node even a ReadWriteOnce volume
+      does not prevent that. MinIO ran two servers on one drive this way
+      (docs/operations/incident-2026-11-07-minio-rolling-update-two-servers.md).
+      Use strategy Recreate, or annotate the Deployment with
+      example.com/two-writers-safe set to the reason it is safe. Audit only.
+spec:
+  validationActions: [Audit]
+  failurePolicy: Fail
+  evaluation:
+    background:
+      enabled: true
+  matchConstraints:
+    namespaceSelector:
+      matchExpressions:
+        - key: kubernetes.io/metadata.name
+          operator: NotIn
+          values: [kube-system, kyverno]
+    resourceRules:
+      - apiGroups: ["apps"]
+        apiVersions: [v1]
+        operations: [CREATE, UPDATE]
+        resources: [deployments]
+  matchConditions:
+    - name: no-two-writers-safe-annotation
+      expression: "object.metadata.?annotations[?'example.com/two-writers-safe'].orValue('') == ''"
+    - name: single-replica
+      expression: "object.spec.?replicas.orValue(1) == 1"
+    - name: rolling-update
+      expression: "object.spec.?strategy.?type.orValue('RollingUpdate') == 'RollingUpdate'"
+    # maxSurge is an int or a percentage string; the default is 25%.
+    - name: surges
+      expression: "!(string(object.spec.?strategy.?rollingUpdate.?maxSurge.orValue('25%')) in ['0', '0%'])"
+    - name: mounts-a-pvc
+      expression: "object.spec.template.spec.?volumes.orValue([]).exists(v, has(v.persistentVolumeClaim))"
+  validations:
+    - expression: "false"
+      message: >-
+        Single-replica Deployment mounts a PVC and rolls with surge, so a
+        rollout runs two pods on the same data. Set strategy.type: Recreate,
+        or annotate example.com/two-writers-safe with the reason (#1887).

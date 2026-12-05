@@ -1,0 +1,71 @@
+# Manual: one-shot Job that builds the YOLO-NAS ONNX model into the
+# frigate-config PVC. Documented in docs/services/frigate.md and in
+# argocd/ai/frigate/values/microk8s.yaml. Apply with:
+#   kubectl apply -f argocd/ai/frigate/resources/build-model-job.yaml
+# when bootstrapping Frigate or rebuilding the model. The script exits
+# early if the model file already exists, so re-runs are cheap; even
+# so this Job must stay manual. Do NOT add a `.argocd-managed` marker
+# to this directory — apps-resources would re-create the Job on every
+# git change. This is the only manifest in this directory, so the
+# directory should never be opted into apps-resources.
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: frigate-build-yolo-nas
+  namespace: ai
+spec:
+  ttlSecondsAfterFinished: 300
+  template:
+    spec:
+      restartPolicy: Never
+      containers:
+        - name: build-model
+          image: pytorch/pytorch:2.1.0-cuda11.8-cudnn8-runtime
+          command:
+            - /bin/bash
+            - -c
+            - |
+              set -e
+              MODEL_PATH="/config/models/yolo_nas_s.onnx"
+
+              if [ -f "$MODEL_PATH" ]; then
+                echo "Model already exists at $MODEL_PATH"
+                exit 0
+              fi
+
+              echo "Installing system dependencies..."
+              apt-get update && apt-get install -y --no-install-recommends \
+                libgl1 libglib2.0-0 libxcb1 \
+                build-essential gcc wget \
+                && rm -rf /var/lib/apt/lists/*
+
+              echo "Installing super_gradients..."
+              pip install 'numpy<2' 'super_gradients==3.2.0'
+              pip install 'pytorch-quantization==2.1.2' --extra-index-url https://pypi.ngc.nvidia.com
+
+              echo "Downloading YOLO-NAS-S weights from NVIDIA mirror..."
+              mkdir -p /config/models /root/.cache/torch/hub/checkpoints
+              wget -q -O /root/.cache/torch/hub/checkpoints/yolo_nas_s_coco.pth \
+                "https://sg-hub-nv.s3.amazonaws.com/models/yolo_nas_s_coco.pth"
+
+              echo "Exporting YOLO-NAS-S model..."
+              python3 << 'EOF'
+              from super_gradients.common.object_names import Models
+              from super_gradients.conversion import DetectionOutputFormatMode
+              from super_gradients.training import models
+
+              model = models.get(Models.YOLO_NAS_S, pretrained_weights="coco")
+              model.export("/config/models/yolo_nas_s.onnx",
+                           output_predictions_format=DetectionOutputFormatMode.FLAT_FORMAT,
+                           max_predictions_per_image=100,
+                           confidence_threshold=0.1,
+                           input_image_shape=(320,320))
+              print("Model exported successfully!")
+              EOF
+          volumeMounts:
+            - name: config
+              mountPath: /config
+      volumes:
+        - name: config
+          persistentVolumeClaim:
+            claimName: frigate-config

@@ -1,0 +1,6 @@
+name: metallb
+namespace: metallb-system
+helmRepo: https://metallb.github.io/metallb
+chart: metallb
+version: 0.16.2
+valuesPath: argocd/metallb-system/metallb/values/microk8s.yaml

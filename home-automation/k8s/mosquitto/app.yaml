@@ -1,0 +1,6 @@
+name: mosquitto
+namespace: home-assistant
+helmRepo: https://k8s-at-home.com/charts/
+chart: mosquitto
+version: 4.8.2
+valuesPath: argocd/home-assistant/mosquitto/values/microk8s.yaml

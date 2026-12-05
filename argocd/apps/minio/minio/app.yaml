@@ -1,0 +1,6 @@
+name: minio
+namespace: minio
+helmRepo: https://charts.min.io/
+chart: minio
+version: 5.4.0
+valuesPath: argocd/minio/minio/values/microk8s.yaml

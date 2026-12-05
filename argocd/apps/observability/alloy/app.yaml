@@ -1,0 +1,6 @@
+name: alloy
+namespace: observability
+helmRepo: https://grafana.github.io/helm-charts
+chart: alloy
+version: 1.16.0
+valuesPath: argocd/observability/alloy/values/microk8s.yaml

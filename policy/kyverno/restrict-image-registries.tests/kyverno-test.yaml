@@ -1,0 +1,37 @@
+# Expected results, one row per policy and outcome. Converted from the
+# legacy per-rule suite (#2077): a resource that failed any legacy rule
+# fails the policy; otherwise it passes if any rule passed, else skips.
+# A resource a legacy rule skipped only because a precondition or
+# foreach list was empty is evaluated and allowed by the CEL policy, so
+# it now reads pass: the admission outcome is the same.
+apiVersion: cli.kyverno.io/v1alpha1
+kind: Test
+metadata:
+  name: restrict-image-registries-tests
+policies:
+- ../restrict-image-registries.yaml
+resources:
+- resource.yaml
+results:
+- isValidatingPolicy: true
+  policy: restrict-image-registries
+  kind: Pod
+  resources:
+  - shorthand-pod
+  - unapproved-init-pod
+  - unapproved-pod
+  result: fail
+- isValidatingPolicy: true
+  policy: restrict-image-registries
+  kind: Pod
+  resources:
+  - approved-init-pod
+  - approved-pod
+  result: pass
+- isValidatingPolicy: true
+  policy: restrict-image-registries
+  kind: Pod
+  resources:
+  - excluded-kube-system-pod
+  - excluded-kyverno-pod
+  result: skip

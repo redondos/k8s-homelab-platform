@@ -1,0 +1,149 @@
+# Test resources for require-resource-limits ClusterPolicy.
+# Seven edge cases covering all decision branches for require-limits and require-requests.
+#
+# Note on "fail" below: fail means this policy's own rule denies the resource in
+# isolation. In the live cluster, the add-default-resources mutating policy shares
+# this policy's exact namespace exclude list and injects requests.memory/limits.memory
+# into any container missing them (mutating webhooks run before validating webhooks),
+# so a Pod that would "fail" here is actually admitted with defaults injected upstream.
+# These fixtures still record correct standalone rule behavior — the resource file for
+# add-default-resources is a separate concern — but no fixture here proves an admission
+# is ever really blocked.
+---
+# Case 1: valid-pod — both resources.limits.memory and resources.requests.memory set.
+# require-limits:   pass  (limits.memory present)
+# require-requests: pass  (requests.memory present)
+apiVersion: v1
+kind: Pod
+metadata:
+  name: valid-pod
+  namespace: default
+  labels:
+    app: test
+spec:
+  containers:
+    - name: app
+      image: nginx:1.27.4
+      resources:
+        limits:
+          memory: "256Mi"
+          cpu: "500m"
+        requests:
+          memory: "128Mi"
+          cpu: "100m"
+---
+# Case 2: no-limits-pod — requests.memory present but limits.memory absent.
+# require-limits:   fail  (memory limit missing on this rule alone; add-default-resources
+#                    would inject it before this policy's validate webhook is reached)
+# require-requests: pass  (requests.memory present)
+apiVersion: v1
+kind: Pod
+metadata:
+  name: no-limits-pod
+  namespace: default
+  labels:
+    app: test
+spec:
+  containers:
+    - name: app
+      image: nginx:1.27.4
+      resources:
+        requests:
+          memory: "128Mi"
+          cpu: "100m"
+---
+# Case 3: no-requests-pod — limits.memory present but requests.memory absent.
+# require-limits:   pass  (limits.memory present)
+# require-requests: fail  (memory request missing on this rule alone; see note above)
+apiVersion: v1
+kind: Pod
+metadata:
+  name: no-requests-pod
+  namespace: default
+  labels:
+    app: test
+spec:
+  containers:
+    - name: app
+      image: nginx:1.27.4
+      resources:
+        limits:
+          memory: "256Mi"
+          cpu: "500m"
+---
+# Case 4: no-resources-pod — no resources block at all.
+# require-limits:   fail  (no limits block → memory limit missing; see note above)
+# require-requests: fail  (no requests block → memory request missing; see note above)
+apiVersion: v1
+kind: Pod
+metadata:
+  name: no-resources-pod
+  namespace: default
+  labels:
+    app: test
+spec:
+  containers:
+    - name: app
+      image: busybox:1.36
+      command: ["/bin/sh", "-c", "sleep 3600"]
+---
+# Case 5: excluded-kube-system-pod — in kube-system; namespace exclusion → both rules skip.
+# require-limits:   skip  (kube-system is in the namespace exclude list)
+# require-requests: skip  (kube-system is in the namespace exclude list)
+apiVersion: v1
+kind: Pod
+metadata:
+  name: excluded-kube-system-pod
+  namespace: kube-system
+  labels:
+    app: test
+spec:
+  containers:
+    - name: system-component
+      image: registry.k8s.io/pause:3.9
+---
+# Case 6: excluded-storage-pod — in storage namespace; namespace exclusion → both rules skip.
+# require-limits:   skip  (storage is in the namespace exclude list)
+# require-requests: skip  (storage is in the namespace exclude list)
+apiVersion: v1
+kind: Pod
+metadata:
+  name: excluded-storage-pod
+  namespace: storage
+  labels:
+    app: test
+spec:
+  containers:
+    - name: storage-component
+      image: busybox:1.36
+      command: ["/bin/sh", "-c", "sleep 3600"]
+---
+# Case 7: no-resources-init-pod — initContainer with no resources block; regular
+# container fully compliant. The `match`/`validate` patterns on both rules only
+# reach spec.containers, never spec.initContainers, so an initContainer missing
+# memory limits/requests is never evaluated — recorded here as today's actual
+# (gap) behavior, not a statement that this is safe.
+# require-limits:   pass  (spec.containers[0] has limits.memory; initContainer unchecked)
+# require-requests: pass  (spec.containers[0] has requests.memory; initContainer unchecked)
+apiVersion: v1
+kind: Pod
+metadata:
+  name: no-resources-init-pod
+  namespace: default
+  labels:
+    app: test
+spec:
+  initContainers:
+    - name: init
+      image: busybox:1.36
+      command: ["/bin/sh", "-c", "echo init"]
+  containers:
+    - name: app
+      image: nginx:1.27.4
+      resources:
+        limits:
+          memory: "256Mi"
+          cpu: "500m"
+        requests:
+          memory: "128Mi"
+          cpu: "100m"

@@ -1,0 +1,41 @@
+# Daily base backup of the Home Assistant Postgres (recorder history, config).
+#
+# Same defect as buzz-psql in PR #871, found the same way: `barmanObjectStore` on
+# the Cluster configures WAL ARCHIVING ONLY. With no Backup/ScheduledBackup object
+# CNPG never takes a base backup, and WAL segments with nothing to replay onto are
+# not a recovery path — so the cluster reports Healthy while being unrestorable.
+#
+# How it surfaced: once the CNPG exporters were actually scraped (PR #872 + #876 +
+# #879), `firstRecoverabilityPoint` became visible for every cluster at once and
+# this one was empty. Verified live 2026-08-15: ContinuousArchiving True, WAL
+# landing in s3://cnpg-backups/home-assistant/home-assistant-psql/, and both
+# firstRecoverabilityPoint and lastSuccessfulBackup EMPTY. An ad-hoc Backup was run
+# immediately (completed 2026-08-15T01:13:35Z) so the database is no longer
+# unrestorable while waiting for this schedule's first run.
+#
+# What is at stake: the recorder database holds all sensor history and statistics.
+# The HA config itself lives on the PVC and is covered by other backups, but the
+# history is only here.
+#
+# 04:00 UTC. Existing CNPG base backups run 02:00 (langfuse/plex/n8n), 02:30
+# (onecli) and 03:15 (buzz); 03:00 is the busiest CronJob slot on this single node
+# and immich-postgres-backup runs 03:30. 04:00 is clear of all of them, and HA's
+# recorder is at its quietest overnight.
+apiVersion: postgresql.cnpg.io/v1
+kind: ScheduledBackup
+metadata:
+  name: home-assistant-psql-daily-backup
+  namespace: home-assistant
+spec:
+  # Six-field cron (CNPG uses robfig/cron): sec min hour dom mon dow.
+  #
+  # 21:40 UTC, not 04:00 — see the note in
+  # argocd/buzz/buzz/resources/scheduled-backup.yaml and
+  # docs/operations/incident-2026-10-13-cnpg-backups-minio-convoy.md: 04:00Z
+  # is inside velero's window, where barman's post-upload listings time out.
+  schedule: "0 40 21 * * *"
+  backupOwnerReference: self
+  method: barmanObjectStore
+  suspend: false
+  cluster:
+    name: home-assistant-psql

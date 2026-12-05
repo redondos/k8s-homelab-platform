@@ -1,0 +1,63 @@
+apiVersion: policies.kyverno.io/v1
+kind: ValidatingPolicy
+metadata:
+  name: disallow-privileged-containers
+  annotations:
+    # Wave -1: applied before the wave-0 prune of the legacy ClusterPolicy
+    # objects in the #2077 cutover, so enforcement never lapses.
+    argocd.argoproj.io/sync-wave: "-1"
+    policies.kyverno.io/title: Disallow Privileged Containers
+    policies.kyverno.io/category: Pod Security
+    policies.kyverno.io/severity: high
+    policies.kyverno.io/description: >-
+      Privileged containers have full host access. Blocks privileged: true
+      on any container of a pod — containers, initContainers and
+      ephemeralContainers (kubectl debug --profile=sysadmin) — except in
+      exempted namespaces (kube-system, kyverno, storage, observability)
+      and the GPU Operator's own workloads, which require privileged host
+      access.
+spec:
+  validationActions: [Deny]
+  failurePolicy: Fail
+  # No pod-controller variants, as with the legacy ClusterPolicy (its
+  # label exclusion switched autogen off). Omitting spec.autogen would NOT do that:
+  # a ValidatingPolicy on pods gets all six controller kinds by default.
+  autogen:
+    podControllers:
+      controllers: []
+  evaluation:
+    background:
+      enabled: true
+  matchConstraints:
+    namespaceSelector:
+      matchExpressions:
+        - key: kubernetes.io/metadata.name
+          operator: NotIn
+          values: [kube-system, kyverno, storage, observability]
+    resourceRules:
+      - apiGroups: [""]
+        apiVersions: [v1]
+        operations: [CREATE, UPDATE]
+        resources: [pods]
+  matchConditions:
+    # Every gpu-operator operand the current ClusterPolicy deploys with a
+    # privileged container (`kubectl get ds -n gpu-operator-resources`; the
+    # operator validator also spawns the nvidia-cuda-validator pod at every
+    # node boot). Before #1246 only the first three were listed, so a
+    # re-created toolkit/validator pod was denied whenever Kyverno was
+    # already up. Enabling another operand in the gpu-operator values
+    # (driver, sandbox/vfio/vgpu, kata, cc, node status exporter) needs its
+    # `app` label added here first.
+    - name: not-gpu-operator-operand
+      expression: >-
+        !(object.metadata.namespace == 'gpu-operator-resources' &&
+          object.metadata.?labels[?'app'].orValue('') in [
+            'gpu-feature-discovery', 'nvidia-dcgm-exporter', 'nvidia-device-plugin-daemonset',
+            'nvidia-container-toolkit-daemonset', 'nvidia-operator-validator', 'nvidia-cuda-validator',
+            'nvidia-device-plugin-mps-control-daemon', 'nvidia-mig-manager'])
+  validations:
+    - expression: >-
+        (object.spec.containers + object.spec.?initContainers.orValue([]) +
+          object.spec.?ephemeralContainers.orValue([])).all(c,
+          !c.?securityContext.?privileged.orValue(false))
+      message: "Privileged containers are not allowed. Set securityContext.privileged to false."

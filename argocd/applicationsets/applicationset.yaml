@@ -1,0 +1,127 @@
+apiVersion: argoproj.io/v1alpha1
+kind: ApplicationSet
+metadata:
+  name: apps-from-helm
+  namespace: argocd
+spec:
+  # When an app.yaml stops matching this AppSet's selector (e.g. helmRepo
+  # removed because the app went local-chart-only), do not cascade-delete
+  # the resources it created. The companion AppSet `apps-from-local-charts`
+  # will adopt the Application and re-reconcile. Belt-and-braces for
+  # accidental selector misses too.
+  syncPolicy:
+    preserveResourcesOnDeletion: true
+  generators:
+    - matrix:
+        generators:
+          - git:
+              files:
+                - path: argocd/*/*/app.yaml
+              repoURL: git@github.com:homelab/homelab.git
+              revision: main
+          - list:
+              elements:
+                - env: microk8s
+      # Only consume app.yamls that declare an upstream helmRepo. The companion
+      # ApplicationSet `apps-from-local-charts` handles app.yamls without one.
+      # Without this partition, every app.yaml is matched by both AppSets and
+      # the multi-source template below renders `{{helmRepo}}` literals when
+      # the key is absent, breaking sync (e.g. bitcoin-monitoring).
+      selector:
+        matchExpressions:
+          - key: helmRepo
+            operator: Exists
+  template:
+    metadata:
+      annotations:
+        argocd.argoproj.io/sync-options: CreateNamespace=true
+      labels:
+        namespace-tag: "{{namespace}}"
+        app.kubernetes.io/part-of: "{{namespace}}"
+      name: "{{name}}"
+    spec:
+      destination:
+        namespace: "{{namespace}}"
+        server: https://kubernetes.default.svc
+      project: default
+      source:
+        helm:
+          releaseName: "{{name}}"
+          valueFiles:
+            - "{{valuesPath}}"
+        path: "{{if .chartPath}}{{.chartPath}}{{else}}.{{end}}"
+        repoURL: git@github.com:homelab/homelab.git
+        targetRevision: main
+      sources:
+        - chart: "{{chart}}"
+          helm:
+            releaseName: "{{name}}"
+            valueFiles:
+              - $values/{{valuesPath}}
+          repoURL: "{{helmRepo}}"
+          targetRevision: "{{version}}"
+        - ref: values
+          repoURL: git@github.com:homelab/homelab.git
+          targetRevision: main
+      syncPolicy:
+        automated:
+          prune: true
+          selfHeal: true
+        syncOptions:
+          - CreateNamespace=true
+          - ServerSideApply=true
+          # Argo CD 3.x tries to migrate any object still owned by the
+          # `kubectl-client-side-apply` field manager into server-side apply on
+          # every sync. For PVCs that migration is impossible: it replays the
+          # stale `last-applied-configuration`, which has `volumeName: ""`,
+          # and the API server rejects the patch —
+          #   PersistentVolumeClaim "bazarr-config" is invalid: spec:
+          #   Forbidden: spec is immutable after creation
+          # The sync then fails as a whole, so the app stays OutOfSync and
+          # later resources in the same sync never get applied. Observed
+          # 2026-10-14 during the media chart upgrades (#1122): 14 of the
+          # namespace's PVCs were created by `kubectl apply` years ago and
+          # every one of them wedged its Application, which is also why
+          # `profilarr` kept a broken image after the fix was merged.
+          #
+          # These PVCs are bound and immutable by design; there is nothing to
+          # migrate. Disabling the migration leaves the stale manager in place,
+          # which is harmless — SSA still owns the fields Argo CD writes.
+          - ClientSideApplyMigration=false
+      ignoreDifferences:
+        - group: ""
+          kind: Service
+          jsonPointers:
+            - /status/loadBalancer/ingress
+        # StatefulSet - volumeClaimTemplates fields added by K8s + newer schema fields
+        - group: apps
+          kind: StatefulSet
+          jqPathExpressions:
+            - .spec.volumeClaimTemplates[]?.apiVersion
+            - .spec.volumeClaimTemplates[]?.kind
+            - .spec.volumeClaimTemplates[]?.metadata.creationTimestamp
+            - .spec.volumeClaimTemplates[]?.status
+            - .spec.template.spec.topologySpreadConstraints[]?.nodeAffinityPolicy
+            - .spec.template.spec.topologySpreadConstraints[]?.nodeTaintsPolicy
+            - .spec.template.spec.hostUsers
+        # Deployment - newer K8s fields not in ArgoCD's schema
+        - group: apps
+          kind: Deployment
+          jqPathExpressions:
+            - .spec.template.spec.topologySpreadConstraints[]?.nodeAffinityPolicy
+            - .spec.template.spec.topologySpreadConstraints[]?.nodeTaintsPolicy
+            - .spec.template.spec.hostUsers
+            # Helm charts using {{ randAlphaNum }} to force rollouts cause infinite sync loops
+            - .spec.template.metadata.annotations.rollme
+        # CSIDriver - newer K8s fields
+        - group: storage.k8s.io
+          kind: CSIDriver
+          jqPathExpressions:
+            - .spec.seLinuxMount
+        # CRDs - fields defaulted by K8s API server
+        - group: apiextensions.k8s.io
+          kind: CustomResourceDefinition
+          jqPathExpressions:
+            - .spec.conversion.webhook.clientConfig.caBundle
+            - .spec.conversion
+            - .spec.versions[]?.schema

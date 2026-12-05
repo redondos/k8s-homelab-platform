@@ -1,0 +1,135 @@
+# Auto-discovers per-app `resources/` directories that opt in by adding a
+# `.argocd-managed` marker file, and applies their YAML manifests as raw
+# K8s resources (not Helm).
+#
+# Use cases: GlobalNetworkPolicies, ClusterPolicies, NetworkPolicies, extra
+# ConfigMaps, and other non-Helm manifests that should be reconciled by
+# ArgoCD with prune+selfHeal.
+#
+# Opt-in:    create `argocd/<ns>/<app>/resources/.argocd-managed` (any valid
+#            YAML — it is parsed by the git files generator).
+# Discovery: argocd/*/*/resources/.argocd-managed
+# Naming:    Application name = `{namespace}-{app}-resources`
+# Manifests: only `*.yaml` files at the top of `resources/` are applied
+#            (recurse=false). `.argocd-managed` and other dotfiles are ignored.
+#
+# Do NOT add the marker to a `resources/` directory that contains:
+#   - one-shot Jobs that should not re-run on reconcile
+#   - bootstrap-order-sensitive CRDs that must precede their operator
+#   - per-host or environment-specific manifests
+#   - anything you do not want subject to `prune: true`
+apiVersion: argoproj.io/v1alpha1
+kind: ApplicationSet
+metadata:
+  name: apps-resources
+  namespace: argocd
+spec:
+  # When a `resources/.argocd-managed` marker is removed (e.g. the directory
+  # is migrating back to a standalone Application or being retired), do not
+  # cascade-delete the K8s resources it owns. Lets the ops engineer drop the
+  # marker, observe in-cluster, and clean up the Application object by hand
+  # without taking the workload down.
+  syncPolicy:
+    preserveResourcesOnDeletion: true
+  generators:
+    - git:
+        repoURL: git@github.com:homelab/homelab.git
+        revision: main
+        files:
+          - path: argocd/*/*/resources/.argocd-managed
+  template:
+    metadata:
+      annotations:
+        argocd.argoproj.io/sync-options: CreateNamespace=true
+      labels:
+        namespace-tag: "{{path[1]}}"
+        app.kubernetes.io/part-of: "{{path[1]}}"
+      name: "{{path[1]}}-{{path[2]}}-resources"
+    spec:
+      project: default
+      source:
+        repoURL: git@github.com:homelab/homelab.git
+        path: "{{path}}"
+        targetRevision: main
+        directory:
+          recurse: false
+          include: '*.yaml'
+      destination:
+        server: https://kubernetes.default.svc
+        namespace: "{{path[1]}}"
+      syncPolicy:
+        automated:
+          prune: true
+          selfHeal: true
+        syncOptions:
+          - CreateNamespace=true
+          - ServerSideApply=true
+          # Same reason as in applicationset.yaml: Argo CD 3.x's client-side
+          # apply migration cannot succeed on a bound PVC (it replays a stale
+          # `last-applied-configuration` with an empty `volumeName`, which the
+          # API server rejects as immutable) and the failure fails the whole
+          # sync. Raw-manifest apps own PVCs too.
+          - ClientSideApplyMigration=false
+      # CNPG's mutating webhook writes defaults back into fields ArgoCD owns,
+      # so a Cluster manifest that is byte-identical to git still reports
+      # OutOfSync forever. `media-psql-resources` sat amber because of exactly
+      # this: `kubectl diff` was empty, yet the live object carried
+      # `managed.roles[].connectionLimit: -1` / `inherit: true`,
+      # `backup.target`, `bootstrap.recovery.{database,owner}` and
+      # `storage.resizeInUseVolumes` that the manifest never set. (Clusters
+      # with no `managed.roles` block, e.g. buzz-psql, happen to escape it —
+      # the defaults land under top-level keys ArgoCD does not own.)
+      #
+      # Every pointer below is a pure default with no operational meaning in
+      # git. Deliberately NOT ignored: instances, resources, storage.size,
+      # backup.barmanObjectStore, and the role list itself — drift there is
+      # real and must stay visible.
+      ignoreDifferences:
+        - group: postgresql.cnpg.io
+          kind: Cluster
+          jsonPointers:
+            - /spec/backup/target
+            - /spec/bootstrap/recovery/database
+            - /spec/bootstrap/recovery/owner
+            - /spec/storage/resizeInUseVolumes
+          jqPathExpressions:
+            - .spec.managed.roles[]?.connectionLimit
+            - .spec.managed.roles[]?.inherit
+        # StatefulSet: the API server writes `apiVersion: v1` /
+        # `kind: PersistentVolumeClaim` (and a Pending `status`) into every
+        # volumeClaimTemplates[] entry, and the structured-merge diff used
+        # under ServerSideApply does not treat them as defaults — upstream
+        # argoproj/argo-cd#11143. The Helm ApplicationSet has carried this
+        # block for that reason; this one did not, so every raw StatefulSet
+        # under a `resources/` dir sat OutOfSync forever with an empty
+        # `argocd app diff` (`tools-firecrawl-resources` and
+        # `immich-immich-resources`, found 2026-10-20). Keep the two lists
+        # identical.
+        - group: apps
+          kind: StatefulSet
+          jqPathExpressions:
+            - .spec.volumeClaimTemplates[]?.apiVersion
+            - .spec.volumeClaimTemplates[]?.kind
+            - .spec.volumeClaimTemplates[]?.metadata.creationTimestamp
+            - .spec.volumeClaimTemplates[]?.status
+            - .spec.template.spec.topologySpreadConstraints[]?.nodeAffinityPolicy
+            - .spec.template.spec.topologySpreadConstraints[]?.nodeTaintsPolicy
+            - .spec.template.spec.hostUsers
+        # Kyverno's ClusterPolicy webhook/CRD writes defaults into fields
+        # ArgoCD owns — same shape as the CNPG block above. `argocd app diff`
+        # empty, every policy OutOfSync, and because the app auto-syncs, all
+        # 13 policies were server-side re-applied every ~3 min: 285–461
+        # syncs/day from 2026-10-14 (the ClientSideApplyMigration change) to
+        # 10-23 — ~5,000 ClusterPolicy writes a day into k8s-dqlite and a
+        # policy-reload for Kyverno each time. Fields seen live-only across
+        # all 13 policies on 10-23: exactly these four plus the one mutate
+        # policy without an explicit validationFailureAction (defaults to
+        # Audit; set it in git instead of ignoring it).
+        - group: kyverno.io
+          kind: ClusterPolicy
+          jsonPointers:
+            - /spec/admission
+            - /spec/emitWarning
+          jqPathExpressions:
+            - .spec.rules[]?.skipBackgroundRequests
+            - .spec.rules[]?.validate.allowExistingViolations

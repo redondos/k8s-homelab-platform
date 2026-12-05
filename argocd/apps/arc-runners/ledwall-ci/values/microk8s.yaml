@@ -1,0 +1,60 @@
+# GitHub Actions Runner Scale Set for example/ledwall: PR checks and the
+# release workflow's preflight and tests. Workflows set:
+#   runs-on: ledwall-ci
+#
+# Same lockdown as gha-runners-microk8s (see ../gha-runner-scale-set/values):
+# ephemeral, uid 1001, all capabilities dropped, RuntimeDefault seccomp, no
+# Docker socket. Lives in arc-runners, so the namespace's Calico policies
+# apply unchanged: DNS, public HTTP/HTTPS, and the in-cluster registry's
+# :5000 (the release preflight asks it whether a version is already
+# published); everything else private is denied.
+#
+# Image builds do NOT run here: they need root for buildah and run on the
+# separate ledwall-build pool, which only the tag-triggered release job uses.
+# docs/infrastructure/arc-self-hosted-runners.md "ledwall runner sets".
+
+githubConfigUrl: "https://github.com/example/ledwall"
+
+# GitHub App `owner-arc-runners`, installed on example/ledwall only.
+# SopsSecret in ./secrets/; ledwall-build reads the same Secret.
+githubConfigSecret: ledwall-github-app-secret
+
+runnerScaleSetName: "ledwall-ci"
+
+controllerServiceAccount:
+  namespace: arc-system
+  name: actions-runner-controller-gha-rs-controller
+
+# A PR and a push to main can overlap; the suite takes ~30 s.
+minRunners: 0
+maxRunners: 2
+
+template:
+  spec:
+    securityContext:
+      runAsNonRoot: true
+      runAsUser: 1001
+      fsGroup: 1001
+      seccompProfile:
+        type: RuntimeDefault
+    containers:
+      - name: runner
+        # Bump together with ../gha-runner-scale-set/values/microk8s.yaml:
+        # a runner version GitHub deprecates wedges the pool (exit 7).
+        image: ghcr.io/actions/actions-runner:2.338.2
+        command: ["/home/runner/run.sh"]
+        securityContext:
+          allowPrivilegeEscalation: false
+          readOnlyRootFilesystem: false  # runner writes _work, _diag, etc.
+          capabilities:
+            drop:
+              - ALL
+          seccompProfile:
+            type: RuntimeDefault
+        resources:
+          requests:
+            cpu: 200m
+            memory: 512Mi
+          limits:
+            cpu: "1"
+            memory: 2Gi

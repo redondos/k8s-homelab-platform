@@ -1,0 +1,122 @@
+# Music Assistant — universal music player/streamer manager.
+# Discovers speakers (Chromecast, AirPlay, DLNA) via mDNS/UPnP
+# and integrates with Home Assistant via the Music Assistant integration.
+
+image:
+  repository: ghcr.io/music-assistant/server
+  tag: "2.10.9"
+  pullPolicy: IfNotPresent
+
+# REQUIRED: hostNetwork for mDNS/UPnP speaker discovery.
+# Music Assistant uses multicast protocols to find Chromecast, AirPlay,
+# and DLNA speakers on the local network. This cannot traverse CNI overlays.
+# Same reasoning as matter-server.
+hostNetwork: true
+dnsPolicy: ClusterFirstWithHostNet
+
+env:
+  - name: TZ
+    value: "America/New_York"
+
+# ClusterIP service for ingress routing and cluster-internal DNS.
+# With hostNetwork, the pod is also directly reachable at <nodeIP>:8095.
+service:
+  enabled: true
+  type: ClusterIP
+  webPort: 8095
+  streamPort: 8097
+
+ingress:
+  enabled: true
+  className: public
+  hosts:
+    - host: music-assistant.example.home
+      paths:
+        - path: /
+          pathType: Prefix
+    - host: music-assistant.example.com
+      paths:
+        - path: /
+          pathType: Prefix
+
+persistence:
+  enabled: true
+  storageClass: nfs
+  accessModes:
+    - ReadWriteOnce
+  size: 2Gi
+
+# Opt the `data` PVC into Velero's kopia FS-backup path. Without this
+# annotation Velero tries the default VolumeSnapshotLocation
+# (openebs.io/lvm-localpv), no plugin serves it, the backup logs an
+# error, and the Music Assistant library/auth/settings DBs never make
+# it off the node. The `media` NFS mount above is read-only, sourced
+# from the NAS, and is intentionally excluded -- only the writable
+# `data` volume needs backing up. Volume name matches bdclark/
+# music-assistant's deployment template (volumeMount name "data").
+podAnnotations:
+  backup.velero.io/backup-volumes: data
+  # The opt-in annotation above is IGNORED because the velero server runs
+  # --default-volumes-to-fs-backup (opt-out mode). Without the exclude below,
+  # the 27TB NAS media mount gets walked into the home-assistant kopia repo
+  # on every backup — a second full copy on top of plex's (2026-07-23).
+  backup.velero.io/backup-volumes-excludes: media
+
+# Add seccomp RuntimeDefault to constrain the kernel syscall surface.
+# Music Assistant uses standard socket/HTTP/mDNS/UPnP syscalls only;
+# RuntimeDefault covers all of these. hostNetwork is at the network-namespace
+# level and is not affected by seccomp. Same precedent as matter-server.
+podSecurityContext:
+  seccompProfile:
+    type: RuntimeDefault
+
+# Mount NAS media library (read-only) for local music file access.
+additionalVolumes:
+  - name: media
+    nfs:
+      server: 192.0.2.4
+      path: /volume1/data/media
+
+additionalMounts:
+  - name: media
+    mountPath: /media
+    readOnly: true
+
+resources:
+  requests:
+    cpu: 100m
+    memory: 256Mi
+  limits:
+    memory: 2Gi
+
+# Health probes — Music Assistant exposes HTTP on port 8095.
+# startupProbe: allow up to 5 min for plugin/provider initialization on
+# first boot or after a cache wipe before liveness kicks in.
+# hostNetwork: true means probes reach the container directly on the
+# node network, so no extra tolerance is needed for overlay routing.
+startupProbe:
+  httpGet:
+    path: /
+    port: 8095
+  initialDelaySeconds: 10
+  periodSeconds: 10
+  timeoutSeconds: 5
+  failureThreshold: 30
+
+livenessProbe:
+  httpGet:
+    path: /
+    port: 8095
+  initialDelaySeconds: 0
+  periodSeconds: 30
+  timeoutSeconds: 10
+  failureThreshold: 3
+
+readinessProbe:
+  httpGet:
+    path: /
+    port: 8095
+  initialDelaySeconds: 0
+  periodSeconds: 10
+  timeoutSeconds: 5
+  failureThreshold: 3

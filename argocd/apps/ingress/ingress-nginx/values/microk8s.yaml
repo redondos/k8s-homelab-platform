@@ -1,0 +1,124 @@
+controller:
+  priorityClassName: infra-critical
+
+  # Two pods on the one node, so a crash, OOM kill or rollout of one controller
+  # never leaves the Service without a ready endpoint — MetalLB withdraws the
+  # VIP (192.0.2.154) when it has none, under any externalTrafficPolicy
+  # (docs/infrastructure/ingress-nginx.md#client-ip). It does not help when the
+  # node is down or the apiserver reports stale readiness. The chart adds a
+  # PDB (minAvailable: 1) and sets no anti-affinity, so both schedule here.
+  # limit-rps / limit-rpm are per pod: kube-proxy picks a pod per TCP
+  # connection, so one client's effective limit is between 1x and 2x the
+  # annotation. Logs are split across both pods: read them with
+  # `kubectl logs -n ingress -l app.kubernetes.io/component=controller --tail=-1`,
+  # never `deploy/ingress-nginx-controller` (one pod only).
+  replicaCount: 2
+
+  # RuntimeDefault allows all standard nginx syscalls (socket, bind, accept,
+  # read, write, epoll_*). Blocks mount, ptrace, and kernel module load.
+  # nginx needs NET_BIND_SERVICE for ports 80/443 — that comes from the
+  # chart's default containerSecurityContext, not blocked by seccomp.
+  podSecurityContext:
+    seccompProfile:
+      type: RuntimeDefault
+
+  # Default TLS certificate for every Ingress that does not specify its own
+  # tls block. The wildcard *.example.com cert lives in this namespace and
+  # is managed by cert-manager (see resources/wildcard-example-com-certificate.yaml).
+  # With this flag set, individual Ingresses do not need per-host tls/annotations.
+  extraArgs:
+    default-ssl-certificate: "ingress/wildcard-example-com-tls"
+
+  ingressClassResource:
+    name: public
+    enabled: true
+    default: true
+    controllerValue: "k8s.io/ingress-nginx"
+
+  ingressClass: public
+
+  service:
+    type: LoadBalancer
+    # MetalLB will assign an IP from your pool
+    annotations: {}
+    # Local keeps the client's source address. With Cluster, kube-proxy SNATed
+    # every request to the VIP to the node (198.51.100.3), so every per-client
+    # limit (Langfuse limit-rps, diction-gateway limit-rpm) was one bucket for
+    # the whole LAN, the tailnet and every in-cluster client (#1476).
+    # Single node: the endpoint is always local, and MetalLB L2 announces the
+    # VIP from the node that holds it (pihole, media, led-visualsgen already run
+    # Local). kube-proxy has --cluster-cidr=10.1.0.0/16, so pods dialling the
+    # VIP (buzz-acp, the ARC runners' docker.example.home) take the
+    # in-cluster path, now with their pod IP.
+    # What nginx sees per path: docs/infrastructure/ingress-nginx.md#client-ip.
+    externalTrafficPolicy: Local
+
+  # Enable metrics for Prometheus
+  metrics:
+    enabled: true
+    serviceMonitor:
+      enabled: true
+      namespace: ingress
+
+  # Resource limits appropriate for home lab
+  resources:
+    requests:
+      cpu: 100m
+      memory: 128Mi
+    limits:
+      cpu: 500m
+      memory: 512Mi
+
+  # The chart runs two PreSync hook Jobs on every sync (admission-webhook
+  # secret create + webhook patch) and ships them without resources. Kyverno's
+  # `require-resource-limits` (Enforce) denies them, so every sync since
+  # 2026-05-31 failed at the hook and the app sat OutOfSync; found when #726
+  # could not roll out (2026-10-21).
+  admissionWebhooks:
+    createSecretJob:
+      resources:
+        requests:
+          cpu: 10m
+          memory: 32Mi
+        limits:
+          cpu: 100m
+          memory: 64Mi
+    patchWebhookJob:
+      resources:
+        requests:
+          cpu: 10m
+          memory: 32Mi
+        limits:
+          cpu: 100m
+          memory: 64Mi
+
+  # Snippet annotations are a known privilege escalation vector
+  # (arbitrary nginx config injection). No ingress in this cluster uses
+  # snippets, so disable them.
+  allowSnippetAnnotations: false
+
+  config:
+    # Useful for local development
+    use-forwarded-headers: "true"
+    compute-full-forwarded-for: "true"
+    # Sane default; services needing larger uploads (immich, docker-registry)
+    # override per-ingress via nginx.ingress.kubernetes.io/proxy-body-size annotation
+    proxy-body-size: "100m"
+
+    # ── Real-IP configuration ──────────────────────────────────────────────────
+    # Whose CF-Connecting-IP header nginx believes. The only hop that sets it
+    # legitimately is cloudflared, which reaches the controller through the
+    # Service ClusterIP from its pod IP (verified 2026-10-29: peer 10.1.126.212),
+    # so trust the pod CIDR only. This list used to hold Cloudflare's public
+    # ranges plus 10.0.0.0/8 and 192.168.0.0/16: Cloudflare never connects to
+    # the origin directly (tunnel only), and the private ranges let any LAN host
+    # name its own address (`CF-Connecting-IP: 203.0.113.77` from a LAN laptop
+    # was logged and rate-limited as 203.0.113.77), which made per-client limits
+    # and any future allowlist spoofable (#1476). Pods can still set the header;
+    # narrowing further would need cloudflared's pod IP, which changes on restart.
+    proxy-real-ip-cidr: "10.1.0.0/16"
+
+    # Use CF-Connecting-IP (set by Cloudflare, stripped from client-sent headers)
+    # as the authoritative real-client-IP header. nginx-ingress exposes this as
+    # $remote_addr / X-Real-IP for upstream services (media server, Tautulli, seerr, etc.).
+    forwarded-for-header: "CF-Connecting-IP"

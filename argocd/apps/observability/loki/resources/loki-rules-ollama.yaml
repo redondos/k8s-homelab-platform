@@ -1,0 +1,94 @@
+---
+# Loki ruler rules: ollama model loads that split layers to the CPU (#1663).
+#
+# Delivered by the `loki-sc-rules` sidecar from the `loki_rule` label (see
+# loki-rules-hermes.yaml and argocd/observability/loki/values/microk8s.yaml).
+#
+# WHY A LOG ALERT. A load that finds VRAM busy does not fail: ollama puts what
+# fits on the GPU and runs the rest on the CPU (2026-10-23: 8/33 layers, ~6 GiB
+# of weights in host RAM, pinned 13.5 h). No metric shows it:
+# - ollama exposes no per-model VRAM metric;
+# - host memory does not show it reliably. llama-server mmaps the model, and
+#   with MGLRU the CPU-resident pages stay inactive, outside the working set,
+#   until reclaim ages them (10-31 13:21: CPU_Mapped 3,411 MiB, working set −
+#   rss ≤ 1.76 GiB), and a CUDA_Host spill (10-27) shows in neither;
+# - the preload-models sidecar sees only `preloadModels`.
+# llama-server logs `offloaded N/M layers to GPU` on every load, for any model
+# and any load path. In 30 days (10-03 → 11-02) N < M on exactly six loads,
+# the six splits on record (10-12, 10-22, 10-23 ×2, 10-27, 10-31), against
+# 33/33, 34/34 and 41/41 on every other load.
+#
+# The sidecar's own retries are subtracted: when a load it caused comes back
+# split it unloads it and logs `… GPU busy; unloaded …` (or `… bytes in VRAM —
+# unloaded …` for a pinned or re-pinned split), one line per split load. What
+# remains is a split nobody unloaded: a request's load of a preload model
+# (it stays until its keep_alive expires) or any load of another model.
+# Replayed 2026-10-03 → 11-02: true for 60 min after each of the five splits
+# before the sidecar's current wording (10-12, 10-22, 10-23 ×2, 10-27), and
+# for 2 min on 10-31 13:21, the one split the current sidecar unloaded;
+# `for: 3m` keeps that one silent.
+# Caveat: on 10-31 04:11–04:47 the sidecar logged five unloads with no
+# llama-server load in that hour (unexplained, docs/services/ollama.md); such
+# unloads also cancel a real split in the same hour.
+#
+# Production pods only (`ollama-<hash>-<id>`): throwaway `ollama-smoke-*`
+# pods load models on purpose. The `offloaded` line carries layer counts, no
+# prompt text; still, investigate with counts and extracted numbers.
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: loki-rules-ollama
+  namespace: observability
+  labels:
+    loki_rule: "true"
+    app.kubernetes.io/part-of: observability
+data:
+  ollama-split.yaml: |
+    groups:
+      - name: ollama.split
+        interval: 1m
+        rules:
+          - alert: OllamaModelSplitToCPU
+            expr: |
+              (
+                sum(
+                  count_over_time(
+                    {namespace="ai", container="ollama", pod=~"ollama-[a-z0-9]+-[a-z0-9]+"}
+                      |= "offloaded"
+                      | regexp "offloaded (?P<n>[0-9]+)/(?P<m>[0-9]+) layers to GPU"
+                      | label_format split="{{ if ne .n .m }}1{{ else }}0{{ end }}"
+                      | split="1"
+                    [1h]
+                  )
+                )
+                -
+                (
+                  sum(
+                    count_over_time(
+                      {namespace="ai", container="preload-models"}
+                        |~ "GPU busy; unloaded|bytes in VRAM \\S+ unloaded"
+                      [1h]
+                    )
+                  )
+                  or vector(0)
+                )
+              ) > 0
+            for: 3m
+            labels:
+              severity: warning
+              category: capacity
+            annotations:
+              summary: "ollama loaded {{ $value }} model(s) with layers on the CPU in the last hour, and nothing unloaded them"
+              description: >-
+                A load found the GPU busy and split its layers between VRAM and
+                host RAM: inference for that model is CPU-bound, and its weights
+                hold host memory until the runner unloads. Check
+                `kubectl exec -n ai deploy/ollama -- ollama ps`: PROCESSOR must
+                read `100% GPU`. A split runner: `nvidia-smi` shows who holds the
+                VRAM; once it is free, `kubectl exec -n ai deploy/ollama -- ollama
+                stop <model>` and the next request reloads it (the preload sidecar
+                re-pins `preloadModels`). Layer counts per load, numbers only:
+                `{namespace="ai",container="ollama"} |= "offloaded" | regexp
+                "offloaded (?P<n>[0-9]+)/(?P<m>[0-9]+) layers"`. Clears 1 h after
+                the last split load.
+              runbook: "docs/services/ollama.md#memory-management"

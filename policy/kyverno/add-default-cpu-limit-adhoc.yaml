@@ -1,0 +1,80 @@
+apiVersion: policies.kyverno.io/v1
+kind: MutatingPolicy
+metadata:
+  name: add-default-cpu-limit-adhoc
+  annotations:
+    policies.kyverno.io/title: Default CPU Limit for Ad-hoc Pods
+    policies.kyverno.io/category: Best Practices
+    policies.kyverno.io/severity: medium
+    policies.kyverno.io/subject: Pod
+    policies.kyverno.io/description: >-
+      Gives ad-hoc pods (no ownerReferences: `kubectl run`, one-off build and
+      test pods) a CPU limit when a container sets none. On 2026-11-17 the
+      throwaway pod media/media-lntest-2095 (500m request, no limit) used about
+      21 of 32 cores for an hour; leases churned, liveness probes timed out
+      and four CNPG primaries restarted
+      (docs/operations/incident-2026-11-17-loudness-screen-cpu-restart-wave.md,
+      #2102). Pods owned by a controller are not touched, so no Deployment,
+      StatefulSet, Job or operator workload gains a cap it was not sized for.
+spec:
+  # Bare pods only: a controller-owned pod is excluded by the matchCondition,
+  # and controller variants would rewrite that condition onto the template,
+  # where ownerReferences never exist. So no autogen.
+  autogen:
+    podControllers:
+      controllers: []
+  evaluation:
+    background:
+      enabled: false
+  matchConstraints:
+    namespaceSelector:
+      matchExpressions:
+        - key: kubernetes.io/metadata.name
+          operator: NotIn
+          values: [kube-system, kyverno, cnpg-system, metallb-system, cert-manager, sops-system, storage]
+    resourceRules:
+      - apiGroups: [""]
+        apiVersions: [v1]
+        # CREATE only: a running pod's resources are immutable, so a mutation
+        # on UPDATE would make the API reject ordinary label patches (#1244).
+        operations: [CREATE]
+        resources: [pods]
+  # `?ownerReferences` with a default: a nil ownerReferences once crashed the
+  # cluster-wide mutate webhook (#547).
+  matchConditions:
+    - name: adhoc-pod
+      expression: "size(object.metadata.?ownerReferences.orValue([])) == 0"
+  # Two mutations, each listing only the containers missing the field, so a
+  # value a container already sets is never touched.
+  #
+  # 1. A container with neither a CPU request nor a CPU limit gets a 100m
+  #    request. Without it, the API would copy the limit below into the
+  #    request and every ad-hoc pod would reserve 2 cores.
+  # 2. A container without a CPU limit gets max(its CPU request, 2). The
+  #    in-cluster kaniko build pods request 6-8 cores with no limit; a flat 2
+  #    would be below the request, which the API rejects, so those keep
+  #    their request as the limit: still bounded, never more than asked.
+  #
+  # Init containers are left alone: ad-hoc pods rarely have them, and every
+  # one seen so far is a short copy step.
+  mutations:
+    - patchType: ApplyConfiguration
+      applyConfiguration:
+        expression: >-
+          Object{spec: Object.spec{?containers: cel.bind(missing,
+            object.spec.?containers.orValue([]).filter(c,
+              !(has(c.resources) && has(c.resources.requests) && 'cpu' in c.resources.requests) &&
+              !(has(c.resources) && has(c.resources.limits) && 'cpu' in c.resources.limits)),
+            size(missing) == 0 ? optional.none() : optional.of(missing.map(c,
+              Object.spec.containers{name: c.name, resources: Object.spec.containers.resources{requests: {'cpu': '100m'}}})))}}
+    - patchType: ApplyConfiguration
+      applyConfiguration:
+        expression: >-
+          Object{spec: Object.spec{?containers: cel.bind(missing,
+            object.spec.?containers.orValue([]).filter(c,
+              !(has(c.resources) && has(c.resources.limits) && 'cpu' in c.resources.limits)),
+            size(missing) == 0 ? optional.none() : optional.of(missing.map(c,
+              Object.spec.containers{name: c.name, resources: Object.spec.containers.resources{limits: {'cpu':
+                (has(c.resources) && has(c.resources.requests) && 'cpu' in c.resources.requests &&
+                  quantity(string(c.resources.requests.cpu)).isGreaterThan(quantity('2')))
+                  ? string(c.resources.requests.cpu) : '2'}}})))}}

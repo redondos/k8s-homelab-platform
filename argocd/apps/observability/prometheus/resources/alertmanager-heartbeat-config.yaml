@@ -1,0 +1,59 @@
+---
+# Dead-man's switch (#967): deliver Prometheus' always-firing `Watchdog`
+# alert to an off-site healthchecks.io check, which alarms when the pings
+# STOP. Everything that could tell anyone the node is gone — Prometheus,
+# Alertmanager, the email/Discord/Telegram routes — runs on that node, so
+# silence must be judged from somewhere else. One ping proves the whole
+# chain is alive: Prometheus evaluating rules, Alertmanager routing, and
+# the node's internet egress. A house-wide power or internet loss stops it
+# too, which the NAS probe (scripts/nas-node1-probe.sh) cannot see.
+#
+# Timing: Prometheus resends a firing alert every 1 min; this route has
+# groupInterval and repeatInterval both 1m, and the flush always lands just
+# under repeatInterval, so a ping goes out every 2 min (measured 2026-10-29).
+# The check on healthchecks.io is Period 2 min, Grace 5 min, so a dead node,
+# a dead Prometheus or a dead Alertmanager alarms within ~7 min of the last ping.
+#
+# The ping URL is a credential: anyone holding it can keep the check
+# green while the cluster is dead. It lives in Secret
+# `alertmanager-healthchecks` (key `url`, sealed by
+# scripts/seal-healthchecks-ping-url.sh) and the operator resolves it at
+# reconcile time, like the Discord webhook — never in git, never on the pod.
+# Until that Secret exists the operator skips this CR (and only this CR).
+#
+# Routing: label `alertmanagerConfig: discord` so the existing selector
+# merges it (same as `telegram`). The operator prepends it to the base route
+# tree with `continue: true` forced; with alertmanagerConfigMatcherStrategy
+# `None` no namespace matcher is injected. Watchdog is `severity: none`, so
+# this is the only route it matches.
+#
+# Docs: docs/infrastructure/alerting.md → Dead-man's switch.
+apiVersion: monitoring.coreos.com/v1alpha1
+kind: AlertmanagerConfig
+metadata:
+  name: heartbeat
+  namespace: observability
+  labels:
+    alertmanagerConfig: discord
+spec:
+  route:
+    receiver: healthchecks
+    groupBy: ['alertname']
+    groupWait: 0s
+    groupInterval: 1m
+    repeatInterval: 1m
+    matchers:
+      - name: alertname
+        matchType: '='
+        value: Watchdog
+  receivers:
+    - name: healthchecks
+      webhookConfigs:
+        - urlSecret:
+            name: alertmanager-healthchecks
+            key: url
+          # Watchdog never resolves while Prometheus is up; a resolved
+          # notification would still be a ping, i.e. a false "alive".
+          sendResolved: false
+          maxAlerts: 1
+          timeout: 10s

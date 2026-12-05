@@ -1,0 +1,61 @@
+# Metrics service + ServiceMonitor for the ARC controller manager.
+#
+# The 0.14.2 chart exposes /metrics on the controller pod's container
+# port 8080 (named "metrics") but ships neither a Service nor a
+# ServiceMonitor. This file adds both so the existing in-cluster
+# Prometheus (no labelSelector, scrapes all namespaces) picks them up.
+#
+# Metrics surfaced include:
+#   - gha_assigned_jobs / gha_running_jobs / gha_completed_jobs
+#   - gha_busy_runners / gha_idle_runners
+#   - controller-runtime workqueue + reconcile timing
+#
+# Adjacent goal: this also makes the github_workflow_run_status panel
+# in agent-loop-health less critical (issue #203) since gha_* covers
+# the same observability surface for our own workflows.
+
+apiVersion: v1
+kind: Service
+metadata:
+  name: actions-runner-controller-metrics
+  namespace: arc-system
+  labels:
+    app.kubernetes.io/name: gha-rs-controller
+    app.kubernetes.io/instance: actions-runner-controller
+    app.kubernetes.io/part-of: gha-rs-controller
+    app.kubernetes.io/component: metrics
+spec:
+  type: ClusterIP
+  selector:
+    # Matches the chart's pod labels (release name = `actions-runner-controller`).
+    app.kubernetes.io/name: gha-rs-controller
+    app.kubernetes.io/instance: actions-runner-controller
+  ports:
+    - name: metrics
+      port: 8080
+      targetPort: metrics
+      protocol: TCP
+---
+apiVersion: monitoring.coreos.com/v1
+kind: ServiceMonitor
+metadata:
+  name: actions-runner-controller
+  namespace: arc-system
+  labels:
+    app.kubernetes.io/name: gha-rs-controller
+    app.kubernetes.io/instance: actions-runner-controller
+    app.kubernetes.io/part-of: gha-rs-controller
+    release: prometheus
+spec:
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: gha-rs-controller
+      app.kubernetes.io/instance: actions-runner-controller
+      app.kubernetes.io/component: metrics
+  namespaceSelector:
+    matchNames:
+      - arc-system
+  endpoints:
+    - port: metrics
+      path: /metrics
+      interval: 30s

@@ -1,0 +1,107 @@
+apiVersion: policies.kyverno.io/v1
+kind: MutatingPolicy
+metadata:
+  name: add-default-resources
+  annotations:
+    # Wave -1: applied before the wave-0 prune of the legacy ClusterPolicy
+    # objects in the #2077 cutover, so enforcement never lapses.
+    argocd.argoproj.io/sync-wave: "-1"
+    policies.kyverno.io/title: Add Default Resource Limits
+    policies.kyverno.io/category: Best Practices
+    policies.kyverno.io/severity: medium
+    policies.kyverno.io/subject: Pod
+    policies.kyverno.io/description: >-
+      Injects default memory requests and limits into containers that lack them.
+      Acts as a safety net on this single-node cluster: pods without explicit
+      limits cannot consume unbounded memory and starve critical services.
+      Complements the require-resource-limits enforce policy — that policy
+      blocks violations; this one prevents them by injecting safe defaults.
+      CNPG instance pods (label cnpg.io/podRole=instance) are deliberately
+      NOT mutated: a database silently capped at 512Mi was OOM-killed 56
+      times before anyone noticed (buzz-psql, 2026-10-13), so for Postgres a
+      missing Cluster.spec.resources must fail at admission via
+      require-resource-limits instead of being papered over.
+spec:
+  # Pod-controller variants, as the legacy ClusterPolicy's autogen produced.
+  # Autogen rewrites object.spec/object.metadata to the pod template, so the
+  # cnpg label check below reads the template's labels on a controller.
+  # Kyverno drops autogen when matchConstraints carries an objectSelector or
+  # excludeResourceRules (pkg/cel/autogen CanAutoGen), so the CNPG exclusion
+  # MUST stay a matchCondition: #1142 used a selector on the legacy policy,
+  # autogen went to [], and the ingress-nginx and kube-prometheus-stack
+  # admission-hook Jobs were rejected by require-resource-limits instead of
+  # being defaulted (blocked both syncs from 2026-10-21 20:24).
+  autogen:
+    podControllers:
+      controllers: [deployments, statefulsets, daemonsets, replicasets, jobs, cronjobs]
+  evaluation:
+    background:
+      enabled: false
+  matchConstraints:
+    namespaceSelector:
+      matchExpressions:
+        - key: kubernetes.io/metadata.name
+          operator: NotIn
+          values: [kube-system, kyverno, cnpg-system, metallb-system, cert-manager, sops-system, storage]
+    resourceRules:
+      - apiGroups: [""]
+        apiVersions: [v1]
+        operations: [CREATE, UPDATE]
+        resources: [pods]
+  # CNPG data pods: never inject a default. The injected 512Mi appears nowhere
+  # in the Cluster object and OOM-killed buzz-psql 56 times unalerted
+  # (docs/operations/incident-2026-10-13-buzz-psql-oom-silent.md). Only
+  # instance pods are excluded; CNPG's short-lived initdb/join Job pods keep
+  # the default. CNPG copies Cluster.spec.resources onto its
+  # bootstrap-controller init container, so that is sized by the same block.
+  matchConditions:
+    - name: not-cnpg-instance
+      expression: "object.metadata.?labels[?'cnpg.io/podRole'].orValue('') != 'instance'"
+  # Init containers on CREATE only. A running pod's resources are immutable,
+  # so a mutation on UPDATE would make the API reject ordinary label or
+  # annotation patches on pods whose init containers predate the default
+  # (#1244). Peak init working set, 30 d of cAdvisor to 2026-11-11: under 9Mi
+  # (cuda-validation 8.7Mi, toolkit-validation 7.0Mi).
+  #
+  # One mutation per field, each listing only the containers missing it, so a
+  # memory value a container already sets is never touched (the legacy
+  # `+(memory)` add-if-absent anchor). The list field is optional and left
+  # out when empty: an empty containers/initContainers list in a Deployment
+  # template would be drift ArgoCD reports (#1233). Each expression must open
+  # with `Object{` and read `object.spec` inline, not through `variables`:
+  # MutatingPolicy autogen rewrites only matchConditions and ApplyConfiguration
+  # expressions, and wraps the latter only when they start with `Object{`
+  # (pkg/cel/policies/mpol/autogen, v1.19.2).
+  mutations:
+    - patchType: ApplyConfiguration
+      applyConfiguration:
+        expression: >-
+          Object{spec: Object.spec{?containers: cel.bind(missing,
+            object.spec.?containers.orValue([]).filter(c,
+              !(has(c.resources) && has(c.resources.requests) && 'memory' in c.resources.requests)),
+            size(missing) == 0 ? optional.none() : optional.of(missing.map(c,
+              Object.spec.containers{name: c.name, resources: Object.spec.containers.resources{requests: {'memory': '128Mi'}}})))}}
+    - patchType: ApplyConfiguration
+      applyConfiguration:
+        expression: >-
+          Object{spec: Object.spec{?containers: cel.bind(missing,
+            object.spec.?containers.orValue([]).filter(c,
+              !(has(c.resources) && has(c.resources.limits) && 'memory' in c.resources.limits)),
+            size(missing) == 0 ? optional.none() : optional.of(missing.map(c,
+              Object.spec.containers{name: c.name, resources: Object.spec.containers.resources{limits: {'memory': '512Mi'}}})))}}
+    - patchType: ApplyConfiguration
+      applyConfiguration:
+        expression: >-
+          Object{spec: Object.spec{?initContainers: cel.bind(missing,
+            request.operation != 'CREATE' ? [] : object.spec.?initContainers.orValue([]).filter(c,
+              !(has(c.resources) && has(c.resources.requests) && 'memory' in c.resources.requests)),
+            size(missing) == 0 ? optional.none() : optional.of(missing.map(c,
+              Object.spec.initContainers{name: c.name, resources: Object.spec.initContainers.resources{requests: {'memory': '64Mi'}}})))}}
+    - patchType: ApplyConfiguration
+      applyConfiguration:
+        expression: >-
+          Object{spec: Object.spec{?initContainers: cel.bind(missing,
+            request.operation != 'CREATE' ? [] : object.spec.?initContainers.orValue([]).filter(c,
+              !(has(c.resources) && has(c.resources.limits) && 'memory' in c.resources.limits)),
+            size(missing) == 0 ? optional.none() : optional.of(missing.map(c,
+              Object.spec.initContainers{name: c.name, resources: Object.spec.initContainers.resources{limits: {'memory': '256Mi'}}})))}}

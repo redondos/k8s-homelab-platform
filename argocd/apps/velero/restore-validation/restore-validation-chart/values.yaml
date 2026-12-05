@@ -1,0 +1,62 @@
+# Velero restore validation CronJob
+# Monthly restore of one real workload — manifests *and* PV data — from the
+# newest restorable scheduled backup into a scratch namespace, then checks the
+# volume data came back and the pod starts on it.
+
+# 14:00 UTC on the 1st: after the 02:00 daily has finished (06:00–08:30
+# measured), clear of velero-b2-mirror's 12:00 slot (suspended, but meant to
+# resume) and of the 21:00 CNPG base backups. Never inside the backup window —
+# a restore competes with the backup for node-agent and B2 bandwidth, and the
+# daily would try to back the scratch namespace up.
+schedule: "0 14 1 * *"
+
+# Velero Schedule name; backups carry it as label velero.io/schedule-name.
+sourceSchedule: velero-daily-backup
+
+# Fail when the newest Completed/PartiallyFailed backup is older than this.
+# A schedule whose every run is Failed has no restorable backup at all.
+maxBackupAgeHours: 48
+
+# Scratch namespace (created by the restore, deleted afterwards). Must be in
+# the Schedules' excludedNamespaces.
+testNamespace: velero-restore-test
+
+# What to restore: one namespace, optionally narrowed by a label selector
+# (comma-separated key=value pairs). Pick something self-contained whose
+# PVC velero actually backs up (nfs, not microk8s-hostpath — hostPath PVs are
+# skipped by fs-backup) and that has no side effects when a second copy
+# starts.
+targetNamespace: ai
+labelSelector: "app.kubernetes.io/instance=open-webui"
+
+# Require every PodVolumeRestore to complete with bytes > 0.
+expectPvData: true
+
+# Seconds to wait for the restored pods to become Ready.
+readyTimeout: 600
+
+# Whole-job deadline (seconds).
+restoreTimeout: 2700
+
+# Storage class the restored PVCs are moved to: a second nfs class rendered by
+# this chart (templates/storageclass.yaml) with archiveOnDelete=false, so the
+# copy is removed with the namespace instead of leaving an archived-pvc-*
+# directory on the NAS every month. fs-backup cannot restore into
+# microk8s-hostpath (node-agent cannot locate hostPath mounts under
+# /host_pods/<uid>/volumes/).
+restoreStorageClass: nfs-scratch
+
+# kubectl + bash + jq. bitnami/kubectl:1.29 (the previous image) was removed
+# from Docker Hub in 2025; pinned by digest (amd64+arm64 manifest list).
+image: docker.io/alpine/k8s:1.32.9@sha256:bfb8f4ab8abfd7754ef9368731f38680dc266f3091ba8198423a05e9403f8552
+
+resources:
+  requests:
+    cpu: 100m
+    memory: 128Mi
+  limits:
+    cpu: 500m
+    memory: 256Mi
+
+successfulJobsHistoryLimit: 3
+failedJobsHistoryLimit: 3

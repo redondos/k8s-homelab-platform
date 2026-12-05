@@ -1,0 +1,21 @@
+# Scrape omi-ingest's ops port (9090/metrics): chunk counts by result, bytes,
+# audio seconds, last chunk per device. Counts only, never names or content.
+# Prometheus selects PodMonitors by release: prometheus. Feeds the
+# "Omi ingest" Grafana dashboard.
+apiVersion: monitoring.coreos.com/v1
+kind: PodMonitor
+metadata:
+  name: omi-ingest
+  namespace: omi
+  labels:
+    release: prometheus
+    app.kubernetes.io/name: omi-ingest
+    app.kubernetes.io/part-of: omi
+spec:
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: omi-ingest
+  podMetricsEndpoints:
+    - port: metrics
+      path: /metrics
+      interval: 30s

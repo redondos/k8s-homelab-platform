@@ -1,0 +1,6 @@
+name: cert-manager
+namespace: cert-manager
+helmRepo: https://charts.jetstack.io
+chart: cert-manager
+version: v1.21.3
+valuesPath: argocd/cert-manager/cert-manager/values/microk8s.yaml

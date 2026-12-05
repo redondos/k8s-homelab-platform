@@ -1,0 +1,45 @@
+apiVersion: policies.kyverno.io/v1
+kind: ValidatingPolicy
+metadata:
+  name: require-resource-limits
+  annotations:
+    # Wave -1: applied before the wave-0 prune of the legacy ClusterPolicy
+    # objects in the #2077 cutover, so enforcement never lapses.
+    argocd.argoproj.io/sync-wave: "-1"
+    policies.kyverno.io/title: Require Resource Limits
+    policies.kyverno.io/category: Best Practices
+    policies.kyverno.io/severity: medium
+    policies.kyverno.io/description: >-
+      Pods must define resource requests and limits to prevent unbounded
+      resource consumption on this single-node cluster.
+spec:
+  validationActions: [Deny]
+  failurePolicy: Fail
+  # Pod-controller variants, matching the legacy ClusterPolicy's autogen
+  # (Deployment, StatefulSet, DaemonSet, ReplicaSet, Job, CronJob). Kyverno
+  # rewrites object.spec/object.metadata to the pod template for them, and
+  # drops autogen entirely if matchConstraints gains an objectSelector or
+  # excludeResourceRules, so label/annotation exclusions belong in
+  # matchConditions.
+  autogen:
+    podControllers:
+      controllers: [deployments, statefulsets, daemonsets, replicasets, jobs, cronjobs]
+  evaluation:
+    background:
+      enabled: true
+  matchConstraints:
+    namespaceSelector:
+      matchExpressions:
+        - key: kubernetes.io/metadata.name
+          operator: NotIn
+          values: [kube-system, kyverno, cnpg-system, metallb-system, cert-manager, sops-system, storage]
+    resourceRules:
+      - apiGroups: [""]
+        apiVersions: [v1]
+        operations: [CREATE, UPDATE]
+        resources: [pods]
+  validations:
+    - expression: "object.spec.containers.all(c, has(c.resources) && has(c.resources.limits) && 'memory' in c.resources.limits)"
+      message: "Memory limits are required (resources.limits.memory)"
+    - expression: "object.spec.containers.all(c, has(c.resources) && has(c.resources.requests) && 'memory' in c.resources.requests)"
+      message: "Memory requests are required (resources.requests.memory)"

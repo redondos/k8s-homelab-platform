@@ -1,0 +1,67 @@
+# Prometheus scrape target for MinIO.
+#
+# MinIO was completely unmonitored until 2026-08-16 — no ServiceMonitor, zero
+# `minio_*` series in Prometheus — even though every CloudNativePG cluster in the
+# estate archives WAL and stores base backups here. That blindness hid a real,
+# ongoing fault: MinIO logs
+#
+#   node(127.0.0.1:9000): taking drive /export offline: unable to write+read for 30.001s
+#   listPathRaw: 0 drives provided
+#
+# **84 times in 24 hours** (measured 2026-08-16). This is a single-node,
+# single-drive deployment, so while that drive is offline there is no quorum and
+# every S3 operation fails — which is why `pg_stat_archiver` shows failures on
+# onecli/tools/media/buzz clustering in the same minute (56/50/75/71 failed
+# archives against 327/812/574/553 succeeded since the 2026-08-14 restart).
+# CNPG retries and eventually wins, so no WAL was lost, but the same stall during
+# a base backup or a restore is a different story.
+#
+# Root cause is the substrate: /export is a 500Gi PVC on the `nfs` StorageClass
+# (Synology 192.0.2.4, nfs4.1, kernel default mount options). The client's own
+# stats show WRITE ops averaging ~50ms queued and ~59ms execute, with a tail that
+# reaches MinIO's fixed 30s write+read health-check ceiling. Migrating MinIO off
+# NFS is the actual fix and is tracked separately — it is a data move, not a
+# config change.
+#
+# No Calico rule is needed: `minio-allow` already admits :9000 from the
+# observability namespace. Metrics need no credentials either — the deployment
+# already sets MINIO_PROMETHEUS_AUTH_TYPE=public, verified by an unauthenticated
+# 200 on all four endpoints (v2 cluster/node and v3).
+#
+# `release: prometheus` is REQUIRED: this Prometheus selects with
+# serviceMonitorSelector matchLabels {release: prometheus}. An unlabelled monitor
+# is silently ignored, which is exactly how the CNPG PodMonitors were dead for
+# months (#832).
+apiVersion: monitoring.coreos.com/v1
+kind: ServiceMonitor
+metadata:
+  name: minio
+  namespace: minio
+  labels:
+    app.kubernetes.io/name: minio
+    release: prometheus
+spec:
+  selector:
+    # `app: minio` alone also matched the `minio-console` Service (port 9001),
+    # which serves the UI, not /minio/v2/metrics — a permanently down target
+    # since 2026-08-16. The chart labels only the API Service `monitoring: "true"`.
+    matchLabels:
+      app: minio
+      monitoring: "true"
+      release: minio
+  namespaceSelector:
+    matchNames:
+      - minio
+  endpoints:
+    # Cluster-scope metrics: drive online/offline counts, capacity, health.
+    # Carries minio_cluster_drive_offline_total, which is what the
+    # MinioDriveOffline alert watches.
+    - port: http
+      path: /minio/v2/metrics/cluster
+      interval: 30s
+    # Node-scope metrics: the diagnostic half — minio_node_drive_errors_timeout,
+    # minio_node_drive_latency_us and minio_node_drive_io_waiting quantify the NFS
+    # stalls instead of leaving them as log archaeology.
+    - port: http
+      path: /minio/v2/metrics/node
+      interval: 30s

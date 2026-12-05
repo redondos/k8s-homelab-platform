@@ -1,0 +1,88 @@
+# Upstream chart (https://metallb.github.io/metallb). Moved off the frozen
+# Bitnami chart, whose only images left are the unmaintained
+# `bitnamilegacy/metallb-*`. Release name `metallb` + chart `metallb` give the
+# same object names and the same Deployment/DaemonSet selectors the Bitnami
+# release used, so the cutover is an in-place update, not a delete+create.
+# Mapping and cutover plan: docs/infrastructure/metallb.md.
+
+# L2 (ARP) only. Upstream defaults to FRR mode (an extra `frr` sidecar plus
+# three init containers in the speaker); the Bitnami release ran the native
+# speaker, and we have no BGP peers.
+#
+# Chart 0.16 made frr-k8s the default BGP backend and turns it on unless told
+# otherwise: a frr-k8s DaemonSet, a statuscleaner Deployment, a validating
+# webhook and 2 CRDs (25 -> 42 objects). L2-only, so keep it off.
+frrk8s:
+  enabled: false
+
+speaker:
+  frr:
+    enabled: false
+
+  priorityClassName: infra-critical
+
+  # Upstream names the container `speaker` (Bitnami: `metallb-speaker`). The
+  # chart hard-codes hostNetwork, root, readOnlyRootFilesystem, drop ALL and
+  # add only NET_RAW (Bitnami also added NET_ADMIN and SYS_ADMIN); NET_RAW is
+  # what upstream ships for the native L2 speaker.
+  podAnnotations:
+    container.apparmor.security.beta.kubernetes.io/speaker: unconfined
+
+  securityContext:
+    seccompProfile:
+      type: Unconfined
+
+  resources:
+    limits:
+      cpu: 1
+      memory: 1Gi
+    requests:
+      cpu: 50m
+      memory: 128Mi
+
+  # Allow speaker to run on all nodes (tolerateMaster adds the control-plane
+  # tolerations on top of these).
+  tolerations:
+    - effect: NoSchedule
+      operator: Exists
+    - effect: NoExecute
+      operator: Exists
+
+  logLevel: debug
+
+  livenessProbe:
+    initialDelaySeconds: 30
+    periodSeconds: 15
+    timeoutSeconds: 5
+    failureThreshold: 5
+
+  readinessProbe:
+    initialDelaySeconds: 30
+    periodSeconds: 10
+    timeoutSeconds: 5
+    failureThreshold: 3
+
+controller:
+  priorityClassName: infra-critical
+
+  # Merged into the chart's runAsNonRoot/65534 pod securityContext; keeps the
+  # RuntimeDefault seccomp profile the Bitnami controller had.
+  securityContext:
+    seccompProfile:
+      type: RuntimeDefault
+
+  # 200Mi was exactly the controller's peak: when the apiserver comes back it
+  # re-lists every Service at once and is OOM-killed (6 restarts in 30 d, the
+  # two confirmed OOM kills both inside control-plane restarts — 10-14 and
+  # 10-20 17:09, the first alert to trip `ContainerOOMKilledRepeating`).
+  # 7d p50 is 90 MiB; the limit only has to absorb the re-list.
+  # docs/operations/incident-2026-10-20-requests-rollout-dqlite-stall.md
+  resources:
+    limits:
+      cpu: 200m
+      memory: 512Mi
+    requests:
+      cpu: 10m
+      memory: 64Mi
+
+  logLevel: info

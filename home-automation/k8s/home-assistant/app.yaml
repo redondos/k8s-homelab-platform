@@ -1,0 +1,6 @@
+name: home-assistant
+namespace: home-assistant
+helmRepo: oci.trueforge.org/truecharts
+chart: home-assistant
+version: 33.0.1
+valuesPath: argocd/home-assistant/home-assistant/values/microk8s.yaml

@@ -1,0 +1,6 @@
+name: reth
+namespace: ethereum
+helmRepo: https://ethpandaops.github.io/ethereum-helm-charts
+chart: reth
+version: 0.1.11
+valuesPath: argocd/ethereum/reth/values/microk8s.yaml

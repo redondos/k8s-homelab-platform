@@ -1,0 +1,59 @@
+---
+# Loki ruler rules — Langfuse trace export rejected by the server (#980).
+#
+# Delivered by the `loki-sc-rules` sidecar from the `loki_rule` label (see
+# loki-rules-hermes.yaml and argocd/observability/loki/values/microk8s.yaml).
+#
+# WHY A LOG ALERT. Both producers send traces with the OpenTelemetry OTLP/HTTP
+# exporter: LiteLLM (ns `ai`, container `litellm`, its `langfuse_otel`-based
+# redacting logger) and the hermes Langfuse plugin (ns `hermes`, container
+# `gateway`). When Langfuse refuses a batch with a 4xx — a wrong, rotated or
+# missing key (401/403), the 2026-08-28 fault that dropped every trace for 156
+# days — the exporter does not retry, drops the batch, and logs one ERROR line:
+#
+#   Failed to export batch code: 401, reason: Unauthorized        (OTel 1.28, LiteLLM)
+#   Failed to export span batch code: 401, reason: Unauthorized   (newer OTel, hermes)
+#
+# The request that produced the trace still succeeds, so nothing else notices.
+# Verified 2026-10-28: a bogus key against langfuse-web's OTLP endpoint with
+# LiteLLM's own exporter printed `Failed to export batch code: 401`; Langfuse
+# itself logs nothing for a rejected key at LOG_LEVEL=info, so the producer's
+# side is the only place this shows up. 5xx are deliberately not matched: the
+# exporter retries those, and a sustained outage is what
+# Langfuse*TracesStalled (Prometheus, langfuse.ingestion) is for — a 1-minute
+# Postgres blip already produced 8 exhausted-retry 503 lines in hermes on
+# 2026-10-28.
+#
+# The hermes gateway log carries the owner's conversations: this rule only
+# counts lines, and the runbook extracts fixed tokens. Never page the lines.
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: loki-rules-langfuse
+  namespace: observability
+  labels:
+    loki_rule: "true"
+    app.kubernetes.io/part-of: observability
+data:
+  langfuse-export.yaml: |
+    groups:
+      - name: langfuse.export
+        interval: 1m
+        rules:
+          - alert: LangfuseTraceExportRejected
+            expr: |
+              sum by (namespace, container) (
+                count_over_time(
+                  {namespace=~"ai|hermes", container=~"litellm|gateway", pod=~"litellm-.*|hermes-agent-.*"}
+                    |~ `Failed to export (span )?batch code: 4[0-9][0-9]`
+                  [10m]
+                )
+              ) > 0
+            labels:
+              severity: critical
+              category: observability
+            annotations:
+              summary: "Langfuse rejected a trace batch from {{ $labels.namespace }}/{{ $labels.container }} (4xx): traces are being dropped"
+              description: |
+                The OpenTelemetry exporter in {{ $labels.namespace }}/{{ $labels.container }} got a 4xx from Langfuse and dropped the batch ({{ $value }} line(s) in 10 min). 401/403 = the key: compare the producer's public key with the declared ones (`kubectl logs -n ai -l app.kubernetes.io/name=langfuse-integrity-canary -c identity --tail=12`, or run the canary by hand), and the sops files argocd/ai/langfuse/secrets/langfuse-init.yaml (LiteLLM) and langfuse-producer-hermes.yaml (hermes). Which code: `kubectl logs -n <ns> <pod> -c <container> --since=15m | grep -oE 'Failed to export [a-z ]*batch code: [0-9]+' | sort | uniq -c` — fixed tokens only, never the lines.
+              runbook: "docs/services/langfuse-llm-observability.md"

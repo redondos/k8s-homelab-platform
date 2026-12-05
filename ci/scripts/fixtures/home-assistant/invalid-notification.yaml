@@ -1,0 +1,10 @@
+# Regression for #1868: envelope/config checks accept this; the service rejects it.
+automation:
+  - alias: Incident notification fixture
+    trigger: []
+    action:
+      - action: notify.persistent_notification
+        data:
+          message: "{{ states('input_number.people_home') }}"
+          title: Occupancy floor-corrected
+          notification_id: occupancy_floor_correction

@@ -1,0 +1,99 @@
+# Daily check that Home Assistant still trusts X-Forwarded-For only from the
+# pod CIDR (#2073, the control from #55). HA 2026.10 moved its HTTP settings
+# from configuration.yaml into /config/.storage/http, editable in the UI, so
+# init.sh's `http.trusted_proxies` write stopped doing anything and nothing in
+# git enforced the value any more. This Job reads the stored value and exits 1
+# unless it is exactly `use_x_forwarded_for: true` with
+# `trusted_proxies: ["10.1.0.0/16"]`. The store keeps the live settings in
+# `data.stable` and a change staged for the next restart in `data.pending`
+# (null when none; schema read 2026-11-26), so both are checked: a widened
+# value must not wait in `pending` for a restart. HomeAssistantTrustedProxiesDrift in the
+# prometheus values alerts on the failed Job (KubeJobFailedRecent excludes
+# this namespace).
+#
+# It prints only those two fields, never the rest of the file.
+#
+# uid 0: HA writes .storage files 0600 root:root (measured 2026-11-26), and a
+# reader in HA's fsGroup 568 gets "permission denied". The file owner needs no
+# capability to read it, so every capability is dropped, both mounts and the
+# root filesystem are read-only, and the pod has no API token. It opens no
+# network connection.
+apiVersion: batch/v1
+kind: CronJob
+metadata:
+  name: trusted-proxies-check
+  namespace: home-assistant
+  labels:
+    app.kubernetes.io/name: trusted-proxies-check
+    app.kubernetes.io/part-of: home-assistant
+spec:
+  schedule: "17 7 * * *"
+  concurrencyPolicy: Forbid
+  successfulJobsHistoryLimit: 1
+  failedJobsHistoryLimit: 1
+  jobTemplate:
+    spec:
+      backoffLimit: 0
+      activeDeadlineSeconds: 300
+      template:
+        metadata:
+          labels:
+            app.kubernetes.io/name: trusted-proxies-check
+            app.kubernetes.io/part-of: home-assistant
+        spec:
+          restartPolicy: Never
+          automountServiceAccountToken: false
+          securityContext:
+            runAsUser: 0
+            runAsGroup: 0
+            runAsNonRoot: false
+            seccompProfile:
+              type: RuntimeDefault
+          containers:
+            - name: check
+              image: docker.io/python:3.13.18-alpine3.24
+              command: ["python3", "-c"]
+              args:
+                - |
+                  import json, sys
+                  want = ["10.1.0.0/16"]
+                  try:
+                      with open("/config/.storage/http") as f:
+                          data = json.load(f)["data"]
+                      slots = {"stable": data["stable"]}
+                  except Exception as e:
+                      print(f"cannot read HA http settings: {type(e).__name__}")
+                      sys.exit(2)
+                  if data.get("pending") is not None:
+                      slots["pending"] = data["pending"]
+                  ok = True
+                  for name, s in slots.items():
+                      xff = s.get("use_x_forwarded_for")
+                      proxies = s.get("trusted_proxies")
+                      print(f"{name}: use_x_forwarded_for={xff} trusted_proxies={proxies}")
+                      ok = ok and xff is True and proxies == want
+                  if ok:
+                      sys.exit(0)
+                  print(f"DRIFT: expected use_x_forwarded_for=True trusted_proxies={want}")
+                  sys.exit(1)
+              securityContext:
+                allowPrivilegeEscalation: false
+                readOnlyRootFilesystem: true
+                capabilities:
+                  drop: ["ALL"]
+              resources:
+                requests:
+                  cpu: 10m
+                  memory: 32Mi
+                limits:
+                  cpu: 200m
+                  memory: 64Mi
+              volumeMounts:
+                - name: config
+                  mountPath: /config
+                  readOnly: true
+          volumes:
+            - name: config
+              persistentVolumeClaim:
+                claimName: home-assistant-config
+                readOnly: true

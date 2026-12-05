@@ -1,0 +1,158 @@
+# Test resources for hostpath-allowlist ClusterPolicy.
+# Six edge cases covering all decision branches for the
+# deny-hostpath-in-application-namespaces validate rule.
+---
+# Case 1: no-volumes-pod — no volumes at all.
+# deny-hostpath-in-application-namespaces: pass  (no hostPath volumes)
+apiVersion: v1
+kind: Pod
+metadata:
+  name: no-volumes-pod
+  namespace: default
+  labels:
+    app: test
+spec:
+  containers:
+    - name: app
+      image: nginx:1.27.4
+      resources:
+        limits:
+          memory: "128Mi"
+          cpu: "200m"
+        requests:
+          memory: "64Mi"
+          cpu: "50m"
+---
+# Case 2: pvc-volume-pod — uses a PersistentVolumeClaim, not a hostPath.
+# deny-hostpath-in-application-namespaces: pass  (no hostPath volumes present)
+apiVersion: v1
+kind: Pod
+metadata:
+  name: pvc-volume-pod
+  namespace: default
+  labels:
+    app: test
+spec:
+  containers:
+    - name: app
+      image: nginx:1.27.4
+      volumeMounts:
+        - name: data
+          mountPath: /data
+      resources:
+        limits:
+          memory: "128Mi"
+          cpu: "200m"
+        requests:
+          memory: "64Mi"
+          cpu: "50m"
+  volumes:
+    - name: data
+      persistentVolumeClaim:
+        claimName: my-pvc
+---
+# Case 3: hostpath-pod — uses a literal hostPath volume in an application namespace.
+# deny-hostpath-in-application-namespaces: fail  (hostPath.path is non-empty → blocked in Enforce mode)
+apiVersion: v1
+kind: Pod
+metadata:
+  name: hostpath-pod
+  namespace: default
+  labels:
+    app: test
+spec:
+  containers:
+    - name: app
+      image: nginx:1.27.4
+      volumeMounts:
+        - name: host-data
+          mountPath: /host-data
+      resources:
+        limits:
+          memory: "128Mi"
+          cpu: "200m"
+        requests:
+          memory: "64Mi"
+          cpu: "50m"
+  volumes:
+    - name: host-data
+      hostPath:
+        path: /var/lib/data
+        type: DirectoryOrCreate
+---
+# Case 4: excluded-kube-system-pod — hostPath in kube-system; namespace exclusion → rule skips.
+# deny-hostpath-in-application-namespaces: skip  (kube-system is in the namespace exclude list)
+apiVersion: v1
+kind: Pod
+metadata:
+  name: excluded-kube-system-pod
+  namespace: kube-system
+  labels:
+    app: test
+spec:
+  containers:
+    - name: system-component
+      image: registry.k8s.io/pause:3.9
+  volumes:
+    - name: host-data
+      hostPath:
+        path: /var/lib/kubelet
+        type: Directory
+---
+# Case 5: excluded-storage-pod — hostPath in storage namespace; namespace exclusion → rule skips.
+# deny-hostpath-in-application-namespaces: skip  (storage is in the namespace exclude list)
+apiVersion: v1
+kind: Pod
+metadata:
+  name: excluded-storage-pod
+  namespace: storage
+  labels:
+    app: test
+spec:
+  containers:
+    - name: storage-component
+      image: busybox:1.36
+      command: ["/bin/sh", "-c", "sleep 3600"]
+  volumes:
+    - name: host-data
+      hostPath:
+        path: /mnt/disks/ssd
+        type: Directory
+---
+# Case 6: hostpath-empty-path-pod — hostPath volume present with an explicit empty
+# `path`, in an application namespace. Exercises a real Pass through the foreach
+# (element present, element.hostPath.path is "" via the `|| ''` nil-tolerance
+# expression, so NotEquals "" is false and the rule does not deny). This is the
+# load-bearing case the suite was missing: every other "pass" fixture (cases 1-2)
+# has no hostPath element at all, so kyverno emits no rule response (REASON
+# Excluded) and any expected result is accepted — see PR #651 review.
+# `path` must be present (empty string, not omitted): the Pod core/v1 schema
+# requires hostPath.path, so an omitted path fails kubeconform in CI even though
+# kyverno's fake client tolerates it.
+# deny-hostpath-in-application-namespaces: pass  (hostPath present, but path is empty)
+apiVersion: v1
+kind: Pod
+metadata:
+  name: hostpath-empty-path-pod
+  namespace: default
+  labels:
+    app: test
+spec:
+  containers:
+    - name: app
+      image: nginx:1.27.4
+      volumeMounts:
+        - name: host-data
+          mountPath: /host-data
+      resources:
+        limits:
+          memory: "128Mi"
+          cpu: "200m"
+        requests:
+          memory: "64Mi"
+          cpu: "50m"
+  volumes:
+    - name: host-data
+      hostPath:
+        path: ""
+        type: Directory

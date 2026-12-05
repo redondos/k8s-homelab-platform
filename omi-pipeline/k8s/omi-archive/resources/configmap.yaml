@@ -1,0 +1,13 @@
+# The owner's archive public key (X25519, raw, base64). Not secret: the
+# archiver can seal to it but never open what it sealed. The private key is
+# only in the owner's password manager (docs/services/omi.md, "Archive").
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: omi-archive
+  namespace: omi
+  labels:
+    app.kubernetes.io/name: omi-archiver
+    app.kubernetes.io/part-of: omi
+data:
+  archive-pubkey: "XXxUCga4rbtVnQugYvb28mt+S8RzqfOX4ZkJ2Oabzgw="

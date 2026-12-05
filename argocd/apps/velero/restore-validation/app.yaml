@@ -1,0 +1,4 @@
+name: restore-validation
+namespace: velero
+chartPath: argocd/velero/restore-validation/restore-validation-chart
+valuesPath: argocd/velero/restore-validation/values/microk8s.yaml

@@ -1,0 +1,65 @@
+# Actions Runner Controller (ARC) — gha-runner-scale-set-controller
+#
+# This controller watches AutoscalingRunnerSet CRs (created by the
+# gha-runner-scale-set chart in the arc-runners namespace) and provisions
+# ephemeral runner pods on demand. Self-hosted runner minutes are unmetered
+# on every GitHub plan; closes #305 (free-tier minute exhaustion).
+#
+# Security posture (per issue #305 threat model):
+#   - Controller scope: cluster-scoped only because the watch must span
+#     multiple runner-set namespaces (arc-runners today, possibly more later).
+#     The runners themselves are non-privileged and locked down via Calico
+#     policy in argocd/arc-runners/gha-runner-scale-set/resources/.
+#   - Runner pods are strictly ephemeral (one job per pod, deleted after).
+#
+# Chart: oci://ghcr.io/actions/actions-runner-controller-charts/gha-runner-scale-set-controller
+# Docs:  https://github.com/actions/actions-runner-controller/blob/master/docs/preview/gha-runner-scale-set-controller/README.md
+
+# Single replica is fine for a one-node home-lab. The controller is
+# reconcile-driven so transient downtime only delays new runner
+# provisioning; in-flight jobs continue.
+replicaCount: 1
+
+# Conservative requests; controller is mostly idle.
+resources:
+  requests:
+    cpu: 25m
+    memory: 64Mi
+  limits:
+    cpu: 200m
+    memory: 256Mi
+
+# Pod security: non-root, no privilege escalation, drop all capabilities.
+podSecurityContext:
+  seccompProfile:
+    type: RuntimeDefault
+
+securityContext:
+  runAsNonRoot: true
+  runAsUser: 1001
+  allowPrivilegeEscalation: false
+  capabilities:
+    drop:
+      - ALL
+  readOnlyRootFilesystem: true
+  seccompProfile:
+    type: RuntimeDefault
+
+# Pin the controller image tag to the chart's `appVersion` (0.15.1). It MUST
+# move with the chart version and with the gha-runner-scale-set charts in
+# arc-runners: the controller deletes any AutoscalingRunnerSet whose
+# `app.kubernetes.io/version` label differs in major.minor from its own build
+# version (v1alpha1.IsVersionAllowed). See
+# docs/infrastructure/arc-self-hosted-runners.md "Upgrading".
+image:
+  repository: ghcr.io/actions/gha-runner-scale-set-controller
+  tag: "0.15.1"
+  pullPolicy: IfNotPresent
+
+# Metrics for Prometheus scraping (ServiceMonitor is configured separately
+# in resources/servicemonitor.yaml). The controller serves /metrics on
+# port 8080 via the metrics service.
+metrics:
+  controllerManagerAddr: ":8080"
+  listenerAddr: ":8080"
+  listenerEndpoint: "/metrics"

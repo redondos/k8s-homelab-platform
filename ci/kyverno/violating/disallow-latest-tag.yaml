@@ -1,0 +1,118 @@
+# Negative fixture for the "Kyverno gate rejects violating fixtures" CI
+# step (#947). Every document here MUST be rejected by exactly the
+# policy validation named in its `ci.example.com/expect-fail` annotation
+# (`<policy>/<index>`, the position in spec.validations) and by nothing
+# else. Not a deployable manifest: .github/ is outside every
+# ApplicationSet glob (argocd/*/*/...) and outside the gate's --resource
+# selector. Checked by scripts/check-kyverno-rejects-violations.py.
+# Untagged container image.
+apiVersion: v1
+kind: Pod
+metadata:
+  name: violate-validate-image-tag
+  namespace: default
+  annotations:
+    ci.example.com/expect-fail: disallow-latest-tag/0
+  labels:
+    app.kubernetes.io/name: violate-validate-image-tag
+    app.kubernetes.io/part-of: ci
+spec:
+  containers:
+    - name: main
+      image: registry.k8s.io/pause
+      securityContext:
+        privileged: false
+      resources:
+        requests:
+          memory: 8Mi
+        limits:
+          memory: 8Mi
+---
+# Container image on :latest.
+apiVersion: v1
+kind: Pod
+metadata:
+  name: violate-validate-image-not-latest
+  namespace: default
+  annotations:
+    ci.example.com/expect-fail: disallow-latest-tag/1
+  labels:
+    app.kubernetes.io/name: violate-validate-image-not-latest
+    app.kubernetes.io/part-of: ci
+spec:
+  containers:
+    - name: main
+      image: registry.k8s.io/pause:latest
+      securityContext:
+        privileged: false
+      resources:
+        requests:
+          memory: 8Mi
+        limits:
+          memory: 8Mi
+---
+# Untagged init container image.
+apiVersion: v1
+kind: Pod
+metadata:
+  name: violate-validate-init-image-tag
+  namespace: default
+  annotations:
+    ci.example.com/expect-fail: disallow-latest-tag/2
+  labels:
+    app.kubernetes.io/name: violate-validate-init-image-tag
+    app.kubernetes.io/part-of: ci
+spec:
+  initContainers:
+    - name: init
+      image: registry.k8s.io/pause
+      securityContext:
+        privileged: false
+      resources:
+        requests:
+          memory: 8Mi
+        limits:
+          memory: 8Mi
+  containers:
+    - name: main
+      image: registry.k8s.io/pause:3.10
+      securityContext:
+        privileged: false
+      resources:
+        requests:
+          memory: 8Mi
+        limits:
+          memory: 8Mi
+---
+# Init container image on :latest.
+apiVersion: v1
+kind: Pod
+metadata:
+  name: violate-validate-init-image-not-latest
+  namespace: default
+  annotations:
+    ci.example.com/expect-fail: disallow-latest-tag/3
+  labels:
+    app.kubernetes.io/name: violate-validate-init-image-not-latest
+    app.kubernetes.io/part-of: ci
+spec:
+  initContainers:
+    - name: init
+      image: registry.k8s.io/pause:latest
+      securityContext:
+        privileged: false
+      resources:
+        requests:
+          memory: 8Mi
+        limits:
+          memory: 8Mi
+  containers:
+    - name: main
+      image: registry.k8s.io/pause:3.10
+      securityContext:
+        privileged: false
+      resources:
+        requests:
+          memory: 8Mi
+        limits:
+          memory: 8Mi

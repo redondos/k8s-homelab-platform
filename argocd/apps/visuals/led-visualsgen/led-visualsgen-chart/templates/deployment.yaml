@@ -1,0 +1,137 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: led-visualsgen
+  namespace: {{ .Release.Namespace }}
+  labels:
+    app.kubernetes.io/name: led-visualsgen
+    app.kubernetes.io/part-of: visuals
+spec:
+  replicas: 1
+  # Single writer of a ReadWriteOnce PVC: never overlap two pods on it.
+  strategy:
+    type: Recreate
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: led-visualsgen
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: led-visualsgen
+        app.kubernetes.io/part-of: visuals
+      {{- with .Values.podAnnotations }}
+      annotations:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+    spec:
+      automountServiceAccountToken: false
+      securityContext:
+        {{- toYaml .Values.podSecurityContext | nindent 8 }}
+      containers:
+        - name: led-visualsgen
+          image: "{{ .Values.image.repository }}:{{ .Values.image.tag }}"
+          imagePullPolicy: {{ .Values.image.pullPolicy }}
+          securityContext:
+            {{- toYaml .Values.containerSecurityContext | nindent 12 }}
+          ports:
+            - name: http
+              containerPort: {{ .Values.port }}
+              protocol: TCP
+          env:
+            - name: DATA_DIR
+              value: /data
+            - name: HOST
+              value: 0.0.0.0
+            - name: PORT
+              value: {{ .Values.port | quote }}
+            # The board's web-workflow password, the only credential this
+            # app holds for hardware: it lets PUT /fx/<name>.py write an
+            # effect onto the panel's flash. Created out of band (kubectl
+            # create secret generic led-board-web) and optional on purpose —
+            # without it that one endpoint answers 503 and everything else
+            # works, so a lost secret cannot take the wall down.
+            - name: WEB_PASSWORD_S3
+              valueFrom:
+                secretKeyRef:
+                  name: led-board-web
+                  key: S3_WEB_PASSWORD
+                  optional: true
+            # OneCLI egress, kept with no consumer since 0.22.0. It existed for
+            # the git mirror (authored files pushed to ledwall's fx-inbox
+            # branch), which was removed on 2026-10-27: what hermes authors
+            # now lives only on the PVC (docs/plans/visuals-drop-git-mirror.md).
+            # The owner kept the OneCLI agent, its token and this wiring for
+            # future use, so any HTTPS call the server makes still goes
+            # through the gateway, which injects credentials per host; the pod
+            # never holds a real one.
+            #
+            # HTTPS_PROXY only. HTTP_PROXY must stay unset: plain HTTP has to
+            # go direct, because that is how PUT /fx/<name>.py reaches a
+            # board's web workflow on 198.51.100.x to write the effect to
+            # flash.
+            - name: HTTPS_PROXY
+              valueFrom:
+                secretKeyRef:
+                  name: led-visualsgen-onecli-proxy
+                  key: HTTPS_PROXY_URL
+                  optional: true
+            - name: https_proxy
+              valueFrom:
+                secretKeyRef:
+                  name: led-visualsgen-onecli-proxy
+                  key: HTTPS_PROXY_URL
+                  optional: true
+            - name: NO_PROXY
+              value: "localhost,127.0.0.1,::1,.svc,.svc.cluster.local,.cluster.local,198.51.100.195,192.0.2.159"
+            - name: SSL_CERT_FILE
+              value: /etc/ssl/onecli/ca-bundle.pem
+            # The owner's web sign-in password (ledwall 0.34.0), read from
+            # this file on every POST /owner. The Secret is optional: without
+            # it browser sign-in answers 503 and the owner still writes
+            # through port-forward and the CALLER_NAMES agent pods.
+            - name: OWNER_PASSWORD_FILE
+              value: /etc/ledwall-owner/password
+            {{- with .Values.env }}
+            {{- toYaml . | nindent 12 }}
+            {{- end }}
+          # /healthz is a constant-time literal reply — it never touches the
+          # PVC and never waits on the bake lock, so a multi-second bake can
+          # not get the pod killed mid-render.
+          livenessProbe:
+            httpGet:
+              path: /healthz
+              port: http
+            periodSeconds: 30
+            timeoutSeconds: 5
+            failureThreshold: 3
+          readinessProbe:
+            httpGet:
+              path: /healthz
+              port: http
+            periodSeconds: 10
+            timeoutSeconds: 5
+          resources:
+            {{- toYaml .Values.resources | nindent 12 }}
+          volumeMounts:
+            - name: onecli-ca
+              mountPath: /etc/ssl/onecli
+              readOnly: true
+            - name: data
+              mountPath: /data
+            - name: owner
+              mountPath: /etc/ledwall-owner
+              readOnly: true
+      volumes:
+        - name: onecli-ca
+          configMap:
+            name: led-visualsgen-onecli-ca
+        - name: data
+          persistentVolumeClaim:
+            claimName: led-visualsgen-data
+        # SopsSecret led-visualsgen-secrets. 0440 + fsGroup 65532 lets the
+        # non-root server read it and nothing else in the pod.
+        - name: owner
+          secret:
+            secretName: led-visualsgen-owner
+            optional: true
+            defaultMode: 0440

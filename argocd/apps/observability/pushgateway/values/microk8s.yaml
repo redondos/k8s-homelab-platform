@@ -1,0 +1,77 @@
+---
+# prometheus-community/prometheus-pushgateway — sink for the agent-loop
+# probe (issue #79, Phase 4 follow-up). The probe is a CronJob that hits
+# the GitHub REST API and pushes derived alert signals here; Prometheus
+# scrapes Pushgateway and the rules in
+# argocd/observability/prometheus/values/microk8s.yaml fire on those
+# series.
+#
+# Pushgateway is shared infrastructure: it is scoped to the agentic-loop
+# probe today, but other batch jobs that need to expose short-lived
+# metrics (backups, one-shot jobs) should use this same instance rather
+# than redeploy the chart. Document the new metric names in
+# docs/infrastructure/prometheus.md if you do.
+
+# Scrape via the operator-managed ServiceMonitor.
+serviceMonitor:
+  enabled: true
+  namespace: observability
+  # Match the convention used by other ServiceMonitors in this namespace
+  # (release=prometheus); kube-prometheus-stack picks them up regardless
+  # because serviceMonitorSelector is `{}`, but we keep the label for
+  # consistency with dcgm-exporter / github-exporter.
+  additionalLabels:
+    release: prometheus
+  interval: 30s
+  scrapeTimeout: 15s
+  # Honor the labels that pushed metrics carry (job, instance) so
+  # multiple pushers do not collide in the time series.
+  honorLabels: true
+
+# Conservative resources — Pushgateway is a single in-memory map of
+# sample groups; CPU is essentially zero between pushes/scrapes.
+resources:
+  requests:
+    cpu: 10m
+    memory: 32Mi
+  limits:
+    cpu: 100m
+    memory: 128Mi
+
+# Persist the pushed metrics across restarts so an in-flight alert
+# context (e.g. "PR is 47h old, 1h to fire") is not lost on pod
+# rescheduling. Tiny PVC is plenty.
+#
+# `extraArgs` activates persistence on the pushgateway binary; the
+# chart's `persistentVolume.enabled` only mounts the PVC.
+persistentVolume:
+  enabled: true
+  storageClass: nfs
+  accessModes:
+    - ReadWriteOnce
+  size: 1Gi
+  mountPath: /data
+
+extraArgs:
+  - --persistence.file=/data/pushgateway.data
+  - --persistence.interval=5m
+
+# Hardened pod/container security context.
+securityContext:
+  fsGroup: 65534
+  runAsUser: 65534
+  runAsNonRoot: true
+  seccompProfile:
+    type: RuntimeDefault
+containerSecurityContext:
+  allowPrivilegeEscalation: false
+  readOnlyRootFilesystem: true
+  capabilities:
+    drop: ["ALL"]
+  seccompProfile:
+    type: RuntimeDefault
+
+service:
+  type: ClusterIP
+  port: 9091
+  targetPort: 9091

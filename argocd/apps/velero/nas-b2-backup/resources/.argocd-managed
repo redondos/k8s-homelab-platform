@@ -1,0 +1,4 @@
+# Marker file for apps-resources ApplicationSet discovery → Application
+# `velero-nas-b2-backup-resources` (prune + selfHeal). Contents: the
+# nas-b2-backup CronJob (NAS backup tree → B2 via restic).
+managed: true

@@ -1,0 +1,8 @@
+# Marker: this resources/ directory is auto-deployed by ArgoCD via the
+# `apps-resources` ApplicationSet (see argocd/argocd/manifests/applicationset-resources.yaml).
+# Creates Application `observability-loki-resources` (prune + selfHeal,
+# ServerSideApply) from the *.yaml files in this directory.
+#
+# Contents are Loki ruler rule ConfigMaps only — no Jobs, no CRDs, nothing
+# bootstrap-order-sensitive, so prune is safe.
+managed: true

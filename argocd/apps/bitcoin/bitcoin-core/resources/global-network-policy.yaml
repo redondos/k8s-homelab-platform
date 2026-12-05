@@ -1,0 +1,98 @@
+---
+# Policy 0: Allow egress to Kubernetes API server (must precede deny-private)
+# Required for health checks and service discovery.
+apiVersion: crd.projectcalico.org/v1
+kind: GlobalNetworkPolicy
+metadata:
+  name: bitcoin-allow-kube-api
+spec:
+  namespaceSelector: kubernetes.io/metadata.name == 'bitcoin'
+  order: 40
+  types:
+    - Egress
+  egress:
+    - action: Allow
+      protocol: TCP
+      destination:
+        nets:
+          - 198.51.100.3/32
+        ports:
+          - 16443
+---
+# Policy A: Deny all TCP to private networks except approved in-cluster ports
+# Order 50 runs before the allow policy below — defense-in-depth.
+# Bitcoin only needs P2P (public internet) and metrics scraping (inbound).
+apiVersion: crd.projectcalico.org/v1
+kind: GlobalNetworkPolicy
+metadata:
+  name: bitcoin-deny-private
+spec:
+  namespaceSelector: kubernetes.io/metadata.name == 'bitcoin'
+  order: 50
+  types:
+    - Egress
+  egress:
+    - action: Deny
+      protocol: TCP
+      destination:
+        nets:
+          - 10.0.0.0/8
+          - 172.16.0.0/12
+          - 192.168.0.0/16
+        notPorts:
+          - 53
+---
+# Policy B: Allowlist for approved traffic
+# Egress:
+#   - DNS (kube-dns)
+#   - Bitcoin P2P (TCP 8333, public internet) for block relay and peer sync
+# Ingress:
+#   - Prometheus metrics scraping from observability namespace (port 9332)
+#   - Bitcoin P2P (TCP 8333, public internet) for inbound peer connections
+#
+# RPC (8332) is deliberately NOT exposed to ingress from outside the
+# namespace — only the co-located exporter sidecar uses it via localhost.
+apiVersion: crd.projectcalico.org/v1
+kind: GlobalNetworkPolicy
+metadata:
+  name: bitcoin-allow
+spec:
+  namespaceSelector: kubernetes.io/metadata.name == 'bitcoin'
+  order: 100
+  types:
+    - Egress
+    - Ingress
+  egress:
+    # DNS
+    - action: Allow
+      protocol: UDP
+      destination:
+        selector: k8s-app == 'kube-dns'
+        namespaceSelector: kubernetes.io/metadata.name == 'kube-system'
+        ports:
+          - 53
+    # Bitcoin P2P — public internet only (private nets denied by policy A)
+    - action: Allow
+      protocol: TCP
+      destination:
+        notNets:
+          - 10.0.0.0/8
+          - 172.16.0.0/12
+          - 192.168.0.0/16
+        ports:
+          - 8333
+  ingress:
+    # Prometheus metrics scraping (bitcoin-exporter sidecar on 9332)
+    - action: Allow
+      protocol: TCP
+      source:
+        namespaceSelector: kubernetes.io/metadata.name == 'observability'
+      destination:
+        ports:
+          - 9332
+    # Bitcoin P2P inbound from public internet (via LoadBalancer)
+    - action: Allow
+      protocol: TCP
+      destination:
+        ports:
+          - 8333

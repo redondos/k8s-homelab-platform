@@ -1,0 +1,127 @@
+---
+# visuals namespace — led-visualsgen, the GIF bakery for the MatrixPortal LED
+# panel. Deliberately the most closed policy in the repo: this workload talks
+# to nothing. It renders GIFs from numpy/PIL and hands them out over HTTP.
+#
+# Traffic model:
+#   Ingress (TCP 8080 only)
+#     - hermes namespace pods: the led-display skill — GET /p/<id>/shows, POST /p/<id>/show,
+#       PUT /catalog/<id>{,.gif,.py} (a generated visual joining the library), /presets,
+#       GET /status. (led-picker, the old inventory UI in this namespace, is gone: 0.6.0
+#       absorbed it into led-visualsgen.)
+#     - home-assistant namespace pods: the `ledwall` package behind the two LED panel
+#       HomeKit TVs — GET /status, GET /presets, POST /p/<id>/show
+#       (docs/services/home-assistant-ledwall.md).
+#     - ingress-nginx pods (ns `ingress`): the web UI hostnames visuals.example.home /
+#       visuals.example.com and the former led-picker hosts led.example.home /
+#       led.example.com (chart templates/ingress.yaml). Selector-based like
+#       hermes-allow-ingress-lb, so it opens exactly the controller pods and nothing
+#       else in that namespace, and survives the controller's pod IPs changing.
+#     - LAN 192.0.2.8/32 (the Google WiFi mesh's NAT address, #1809): two MatrixPortal boards (M4 and S3) hold GET /p/<id>/stream open
+#       for push-based updates, arriving on the pinned MetalLB VIP 192.0.2.159. The panels
+#       sit on the Google WiFi "<ssid>" SSID (198.51.100.0/24), which NATs to 192.0.2.x
+#       addresses on the main LAN, and the Service sets externalTrafficPolicy: Local so
+#       kube-proxy does not masquerade those sources away before Calico sees them
+#       (see network-topology.md). The web UI at / is also served on the same port and
+#       reachable from the same LAN CIDR; no rule change was needed to admit a second board.
+#   Egress
+#     - kube-dns, and the OneCLI forward proxy on :10255 (added 2026-10-24).
+#       Still no direct outbound HTTP of any kind: patterns are generated
+#       locally from the imported bridge.py generators. The proxy path was
+#       for the git mirror (hermes' effects and scripts pushed into the
+#       ledwall repo for review), removed 2026-10-27 in 0.22.0
+#       (docs/plans/visuals-drop-git-mirror.md); nothing in the server uses
+#       it now, and the owner kept it, the OneCLI agent and its GitHub PAT
+#       grant for future use. One in-cluster destination rather than
+#       TCP/443 to the world: Calico OSS cannot match api.github.com by name.
+#       Note what is NOT set in the pod: HTTP_PROXY. Plain HTTP must stay
+#       direct, because that is how the server reaches the boards' own web
+#       workflow on 198.51.100.x to push an effect onto flash.
+#
+# Because types lists both directions with a namespaceSelector covering the
+# whole namespace, every unlisted flow in either direction is implicitly
+# denied — no companion deny-private policy is required here.
+apiVersion: crd.projectcalico.org/v1
+kind: GlobalNetworkPolicy
+metadata:
+  name: visuals-allow
+spec:
+  namespaceSelector: kubernetes.io/metadata.name == 'visuals'
+  order: 100
+  types:
+    - Egress
+    - Ingress
+  egress:
+    # OneCLI forward proxy: the only way out of this namespace.
+    - action: Allow
+      protocol: TCP
+      destination:
+        namespaceSelector: kubernetes.io/metadata.name == 'onecli'
+        ports:
+          - 10255
+    # DNS (kube-dns). UDP is the normal path; TCP covers truncated responses.
+    - action: Allow
+      protocol: UDP
+      destination:
+        selector: k8s-app == 'kube-dns'
+        namespaceSelector: kubernetes.io/metadata.name == 'kube-system'
+        ports:
+          - 53
+    - action: Allow
+      protocol: TCP
+      destination:
+        selector: k8s-app == 'kube-dns'
+        namespaceSelector: kubernetes.io/metadata.name == 'kube-system'
+        ports:
+          - 53
+  ingress:
+    # hermes drives the panel: POST /pattern, PUT /current.gif, GET /status.
+    # Only the `hermes` namespace — hermes-family is the WhatsApp instance and
+    # carries no LED wiring, so it is intentionally not admitted.
+    - action: Allow
+      protocol: TCP
+      source:
+        namespaceSelector: kubernetes.io/metadata.name == 'hermes'
+      destination:
+        ports:
+          - 8080
+    # Home Assistant: the LED panel HomeKit TVs (`ledwall` package) read
+    # /status and /presets and POST /p/<panel>/show. The HA pod only, not
+    # mosquitto/go2rtc/matter in the same namespace.
+    - action: Allow
+      protocol: TCP
+      source:
+        selector: app.kubernetes.io/name == 'home-assistant'
+        namespaceSelector: kubernetes.io/metadata.name == 'home-assistant'
+      destination:
+        ports:
+          - 8080
+    # The MatrixPortal boards, holding /p/<id>/stream open on the LoadBalancer
+    # VIP. They sit on the Google WiFi mesh, which NATs every WiFi client to
+    # its own LAN address, so 192.0.2.8 (the mesh router's WAN side; MAC
+    # 00:00:00:00:00:00, one below its 198.51.100.1 side) is the only LAN
+    # source the boards can appear as. Narrowed from 192.0.2.0/24 in #1809:
+    # wired LAN hosts and tailnet clients (SNATed to node1) can no longer
+    # reach the unauthenticated PUT /live code path. The address is a ISP
+    # DHCP lease: if it moves, the panels drop and LedPanelDisconnected pages.
+    # After the UniFi cutover (#858) ends the double NAT, pin the boards' own
+    # addresses here instead.
+    - action: Allow
+      protocol: TCP
+      source:
+        nets:
+          - 192.0.2.8/32
+      destination:
+        ports:
+          - 8080
+    # ingress-nginx, terminating the visuals.* web-UI hostnames. Same selector
+    # pair hermes-allow-ingress-lb uses for the reverse direction: both label
+    # sets are stable Helm-chart metadata, not pod-template hashes.
+    - action: Allow
+      protocol: TCP
+      source:
+        selector: app.kubernetes.io/name == 'ingress-nginx'
+        namespaceSelector: kubernetes.io/metadata.name == 'ingress'
+      destination:
+        ports:
+          - 8080

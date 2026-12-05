@@ -1,0 +1,45 @@
+---
+# Bootstrap ClusterIssuer: issues the root CA certificate only.
+# Not used directly by Ingress resources.
+apiVersion: cert-manager.io/v1
+kind: ClusterIssuer
+metadata:
+  name: selfsigned-bootstrap
+spec:
+  selfSigned: {}
+---
+# Root CA certificate for *.example.home, issued by the bootstrap
+# ClusterIssuer above. Stored as a Secret in the cert-manager namespace
+# and referenced by the node1-local-ca ClusterIssuer.
+#
+# 10-year lifetime is appropriate for a homelab internal CA; rotation is
+# manual but infrequent. cert-manager will set the renewBefore default
+# (2/3 of duration) so the Certificate resource auto-renews at ~6.7 years.
+apiVersion: cert-manager.io/v1
+kind: Certificate
+metadata:
+  name: node1-local-root-ca
+  namespace: cert-manager
+spec:
+  isCA: true
+  duration: 87600h # 10 years
+  commonName: example.home Root CA
+  secretName: node1-local-root-ca
+  privateKey:
+    algorithm: ECDSA
+    size: 256
+  issuerRef:
+    name: selfsigned-bootstrap
+    kind: ClusterIssuer
+    group: cert-manager.io
+---
+# Production ClusterIssuer: signs leaf certificates for *.example.home.
+# Ingress resources reference this issuer via the annotation:
+#   cert-manager.io/cluster-issuer: node1-local-ca
+apiVersion: cert-manager.io/v1
+kind: ClusterIssuer
+metadata:
+  name: node1-local-ca
+spec:
+  ca:
+    secretName: node1-local-root-ca

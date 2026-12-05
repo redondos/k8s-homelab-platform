@@ -1,0 +1,26 @@
+apiVersion: cli.kyverno.io/v1alpha1
+kind: Test
+metadata:
+  name: add-default-cpu-limit-adhoc-tests
+policies:
+- ../add-default-cpu-limit-adhoc.yaml
+resources:
+- resource.yaml
+results:
+- isMutatingPolicy: true
+  policy: add-default-cpu-limit-adhoc
+  kind: Pod
+  resources:
+  - adhoc-no-cpu
+  - adhoc-request-500m
+  - adhoc-request-8
+  - adhoc-limit-set
+  result: pass
+  patchedResources: patched.yaml
+- isMutatingPolicy: true
+  policy: add-default-cpu-limit-adhoc
+  kind: Pod
+  resources:
+  - owned-pod
+  - kube-system-adhoc
+  result: skip

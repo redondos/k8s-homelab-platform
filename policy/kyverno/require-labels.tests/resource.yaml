@@ -1,0 +1,158 @@
+# Test resources for require-labels ClusterPolicy.
+# Seven edge cases covering all decision branches for both validate rules:
+#   require-app-label  — app.kubernetes.io/name must be present and non-empty
+#   require-part-of-label — app.kubernetes.io/part-of must be present and non-empty
+---
+# Case 1: valid-pod — both required labels are present.
+# require-app-label:    pass  (app.kubernetes.io/name is set)
+# require-part-of-label: pass (app.kubernetes.io/part-of is set)
+apiVersion: v1
+kind: Pod
+metadata:
+  name: valid-pod
+  namespace: default
+  labels:
+    app.kubernetes.io/name: myapp
+    app.kubernetes.io/part-of: myapp-suite
+spec:
+  containers:
+    - name: app
+      image: nginx:1.27.4
+      resources:
+        limits:
+          memory: "128Mi"
+          cpu: "200m"
+        requests:
+          memory: "64Mi"
+          cpu: "50m"
+---
+# Case 2: missing-name-pod — has part-of but no name label.
+# require-app-label:     fail  (app.kubernetes.io/name is absent → blocked in Enforce mode)
+# require-part-of-label: pass  (app.kubernetes.io/part-of is set)
+apiVersion: v1
+kind: Pod
+metadata:
+  name: missing-name-pod
+  namespace: default
+  labels:
+    app.kubernetes.io/part-of: myapp-suite
+spec:
+  containers:
+    - name: app
+      image: nginx:1.27.4
+      resources:
+        limits:
+          memory: "128Mi"
+          cpu: "200m"
+        requests:
+          memory: "64Mi"
+          cpu: "50m"
+---
+# Case 3: missing-part-of-pod — has name but no part-of label.
+# require-app-label:     pass  (app.kubernetes.io/name is set)
+# require-part-of-label: fail  (app.kubernetes.io/part-of is absent → blocked in Enforce mode)
+apiVersion: v1
+kind: Pod
+metadata:
+  name: missing-part-of-pod
+  namespace: default
+  labels:
+    app.kubernetes.io/name: myapp
+spec:
+  containers:
+    - name: app
+      image: nginx:1.27.4
+      resources:
+        limits:
+          memory: "128Mi"
+          cpu: "200m"
+        requests:
+          memory: "64Mi"
+          cpu: "50m"
+---
+# Case 4: no-labels-pod — no labels at all.
+# require-app-label:     fail  (app.kubernetes.io/name is absent)
+# require-part-of-label: fail  (app.kubernetes.io/part-of is absent)
+apiVersion: v1
+kind: Pod
+metadata:
+  name: no-labels-pod
+  namespace: default
+spec:
+  containers:
+    - name: app
+      image: nginx:1.27.4
+      resources:
+        limits:
+          memory: "128Mi"
+          cpu: "200m"
+        requests:
+          memory: "64Mi"
+          cpu: "50m"
+---
+# Case 5: empty-name-pod — app.kubernetes.io/name is present but set to the empty string.
+# require-app-label:     fail  (the "?*" pattern requires a non-empty value; present-but-empty still fails)
+# require-part-of-label: pass  (app.kubernetes.io/part-of is set)
+apiVersion: v1
+kind: Pod
+metadata:
+  name: empty-name-pod
+  namespace: default
+  labels:
+    app.kubernetes.io/name: ""
+    app.kubernetes.io/part-of: myapp-suite
+spec:
+  containers:
+    - name: app
+      image: nginx:1.27.4
+      resources:
+        limits:
+          memory: "128Mi"
+          cpu: "200m"
+        requests:
+          memory: "64Mi"
+          cpu: "50m"
+---
+# Case 6: excluded-kube-system-pod — in kube-system; namespace exclusion → both rules skip.
+# require-app-label:     skip  (kube-system is in the namespace exclude list)
+# require-part-of-label: skip  (kube-system is in the namespace exclude list)
+apiVersion: v1
+kind: Pod
+metadata:
+  name: excluded-kube-system-pod
+  namespace: kube-system
+spec:
+  containers:
+    - name: system-component
+      image: registry.k8s.io/pause:3.9
+---
+# Case 7: excluded-kyverno-pod — in kyverno namespace; namespace exclusion → both rules skip.
+# require-app-label:     skip  (kyverno is in the namespace exclude list)
+# require-part-of-label: skip  (kyverno is in the namespace exclude list)
+apiVersion: v1
+kind: Pod
+metadata:
+  name: excluded-kyverno-pod
+  namespace: kyverno
+spec:
+  containers:
+    - name: kyverno-component
+      image: ghcr.io/kyverno/kyverno:v1.13.4
+---
+# Case 8: openclaw-operator-pod — rendered by openclaw-operator (no part-of label,
+# the operator cannot emit one); label-selector exclusion → part-of rule skips.
+# require-app-label:     pass  (app.kubernetes.io/name is set)
+# require-part-of-label: skip  (app.kubernetes.io/managed-by=openclaw-operator is excluded)
+apiVersion: v1
+kind: Pod
+metadata:
+  name: openclaw-operator-pod
+  namespace: agent-d
+  labels:
+    app.kubernetes.io/name: openclaw
+    app.kubernetes.io/instance: openclaw
+    app.kubernetes.io/managed-by: openclaw-operator
+spec:
+  containers:
+    - name: openclaw
+      image: ghcr.io/openclaw/openclaw:2026.10.2

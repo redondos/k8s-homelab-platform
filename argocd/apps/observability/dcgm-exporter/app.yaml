@@ -1,0 +1,6 @@
+name: dcgm-exporter
+namespace: observability
+helmRepo: https://nvidia.github.io/dcgm-exporter/helm-charts
+chart: dcgm-exporter
+version: 4.10.0
+valuesPath: argocd/observability/dcgm-exporter/values/microk8s.yaml

@@ -1,0 +1,116 @@
+---
+# SOPS Secrets Operator Namespace Network Policies (Calico GlobalNetworkPolicy)
+#
+# Traffic model:
+#   - The operator watches SopsSecret CRDs across all namespaces via the
+#     Kubernetes API and decrypts them into native K8s Secrets using a
+#     locally-mounted age private key. All cryptographic work is local;
+#     no external network access is required.
+#   - Prometheus metrics (controller-runtime, plain HTTP :8080): NOT scraped
+#     since #1528 — no Service exists and the chart's ServiceMonitor is
+#     disabled. The observability ingress allow below is kept so a future
+#     scrape needs no policy change.
+#
+# Scope: the sops-system namespace runs only the sops-secrets-operator
+# controller pod. This is security-critical infrastructure (holds the
+# cluster's age decryption key) and should have minimal network exposure.
+#
+# Apply after PR merge:
+#   kubectl apply -f argocd/sops-system/sops-secrets-operator/resources/global-network-policy.yaml
+
+# Policy 0: Allow egress to Kubernetes API server (must precede deny-private)
+# Required for watching SopsSecret CRDs, creating/updating Secrets, and
+# leader election.
+apiVersion: crd.projectcalico.org/v1
+kind: GlobalNetworkPolicy
+metadata:
+  name: sops-allow-kube-api
+spec:
+  namespaceSelector: kubernetes.io/metadata.name == 'sops-system'
+  order: 40
+  types:
+    - Egress
+  egress:
+    - action: Allow
+      protocol: TCP
+      destination:
+        nets:
+          - 198.51.100.3/32
+        ports:
+          - 16443
+---
+# Policy A: Deny all TCP egress to private networks (defense-in-depth)
+# The operator only needs the Kubernetes API and DNS. It must not have
+# lateral access to application workloads — a compromised operator with
+# the age key could decrypt any SopsSecret, so limiting blast radius is
+# critical.
+apiVersion: crd.projectcalico.org/v1
+kind: GlobalNetworkPolicy
+metadata:
+  name: sops-deny-private
+spec:
+  namespaceSelector: kubernetes.io/metadata.name == 'sops-system'
+  order: 50
+  types:
+    - Egress
+  egress:
+    - action: Deny
+      protocol: TCP
+      destination:
+        nets:
+          - 10.0.0.0/8
+          - 172.16.0.0/12
+          - 192.168.0.0/16
+        notPorts:
+          - 53    # DNS
+---
+# Policy B: Deny all external egress (the operator has no reason to
+# reach the internet — decryption is purely local with age keys)
+apiVersion: crd.projectcalico.org/v1
+kind: GlobalNetworkPolicy
+metadata:
+  name: sops-deny-external
+spec:
+  namespaceSelector: kubernetes.io/metadata.name == 'sops-system'
+  order: 60
+  types:
+    - Egress
+  egress:
+    - action: Deny
+      protocol: TCP
+      destination:
+        notNets:
+          - 10.0.0.0/8
+          - 172.16.0.0/12
+          - 192.168.0.0/16
+---
+# Policy C: Allowlist for approved traffic
+apiVersion: crd.projectcalico.org/v1
+kind: GlobalNetworkPolicy
+metadata:
+  name: sops-allow
+spec:
+  namespaceSelector: kubernetes.io/metadata.name == 'sops-system'
+  order: 100
+  types:
+    - Egress
+    - Ingress
+  egress:
+    # DNS resolution
+    - action: Allow
+      protocol: UDP
+      destination:
+        selector: k8s-app == 'kube-dns'
+        namespaceSelector: kubernetes.io/metadata.name == 'kube-system'
+        ports:
+          - 53
+  ingress:
+    # Prometheus metrics scraping
+    - action: Allow
+      protocol: TCP
+      source:
+        namespaceSelector: kubernetes.io/metadata.name == 'observability'
+      destination:
+        ports:
+          - 8080
+          - 8443

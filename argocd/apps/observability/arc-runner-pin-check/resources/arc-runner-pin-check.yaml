@@ -1,0 +1,166 @@
+# Runner-pin staleness check for the ARC scale sets (#1785).
+#
+# GitHub retires old actions/runner releases on its own schedule. ARC
+# registers scale sets with DisableUpdate: true, so a deprecated runner exits
+# 7 and ARC tears the whole scale set down (2026-08-12 and 2026-11-05:
+# docs/operations/incident-2026-11-05-arc-runner-deprecated.md).
+# ArcRunnerScaleSetListenerMissing catches that teardown after it happens;
+# this check warns weeks earlier. 2.336.0 was deprecated on 2026-11-05, 30
+# days after 2.338.0 put it two minors behind.
+#
+# Every 6 h this Job reads the runner image of each AutoscalingRunnerSet in
+# arc-runners (the live spec, so a pin that differs from git still counts),
+# lists actions/runner releases (stable only, unauthenticated GitHub API),
+# and PUTs one gauge per scale set to pushgateway:
+#   arc_runner_pin_minors_behind{scale_set, pinned, latest}
+#     number of stable minor lines newer than the pinned one (0 = current).
+# Alerts: ArcRunnerPinBehind, ArcRunnerPinDeprecationRisk and
+# ArcRunnerPinCheckStale (argocd/observability/prometheus/values/microk8s.yaml).
+#
+# Network: runs in observability, whose namespace-wide Calico policies already
+# allow the kube API (198.51.100.3:16443), pushgateway :9091 and public :443.
+# RBAC: read-only get/list on autoscalingrunnersets in arc-runners, nothing else.
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: arc-runner-pin-check
+  namespace: observability
+  labels:
+    app.kubernetes.io/name: arc-runner-pin-check
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: arc-runner-pin-check
+  namespace: arc-runners
+  labels:
+    app.kubernetes.io/name: arc-runner-pin-check
+rules:
+  - apiGroups: ["actions.github.com"]
+    resources: ["autoscalingrunnersets"]
+    verbs: ["get", "list"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: arc-runner-pin-check
+  namespace: arc-runners
+  labels:
+    app.kubernetes.io/name: arc-runner-pin-check
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: arc-runner-pin-check
+subjects:
+  - kind: ServiceAccount
+    name: arc-runner-pin-check
+    namespace: observability
+---
+apiVersion: batch/v1
+kind: CronJob
+metadata:
+  name: arc-runner-pin-check
+  namespace: observability
+  labels:
+    app.kubernetes.io/name: arc-runner-pin-check
+spec:
+  schedule: "17 */6 * * *"
+  successfulJobsHistoryLimit: 1
+  failedJobsHistoryLimit: 2
+  concurrencyPolicy: Forbid
+  jobTemplate:
+    spec:
+      backoffLimit: 1
+      activeDeadlineSeconds: 300
+      ttlSecondsAfterFinished: 3600
+      template:
+        metadata:
+          labels:
+            app.kubernetes.io/name: arc-runner-pin-check
+        spec:
+          serviceAccountName: arc-runner-pin-check
+          restartPolicy: Never
+          securityContext:
+            runAsNonRoot: true
+            runAsUser: 65534
+            runAsGroup: 65534
+            seccompProfile:
+              type: RuntimeDefault
+          containers:
+            - name: check
+              image: python:3.13.18-alpine3.24
+              env:
+                - name: PYTHONDONTWRITEBYTECODE
+                  value: "1"
+              command: ["python3", "-c"]
+              args:
+                - |
+                  import json, ssl, urllib.request
+
+                  SA = "/var/run/secrets/kubernetes.io/serviceaccount"
+                  SETS = ("https://kubernetes.default.svc/apis/actions.github.com/v1alpha1"
+                          "/namespaces/arc-runners/autoscalingrunnersets")
+                  RELEASES = "https://api.github.com/repos/actions/runner/releases?per_page=30"
+                  PUSH = ("http://pushgateway-prometheus-pushgateway.observability.svc"
+                          ".cluster.local:9091/metrics/job/arc-runner-pin-check")
+
+
+                  def get(url, headers, ctx=None):
+                      req = urllib.request.Request(url, headers=headers)
+                      with urllib.request.urlopen(req, context=ctx, timeout=20) as r:
+                          return json.load(r)
+
+
+                  def ver(s):
+                      return tuple(int(x) for x in s.lstrip("v").split("-")[0].split(".")[:3])
+
+
+                  token = open(SA + "/token").read().strip()
+                  ctx = ssl.create_default_context(cafile=SA + "/ca.crt")
+                  # Python 3.13 enables VERIFY_X509_STRICT by default, which
+                  # rejects the MicroK8s cluster CA (it has no keyUsage
+                  # extension). Clearing only that flag keeps chain and
+                  # hostname verification against the SA's CA bundle.
+                  ctx.verify_flags &= ~ssl.VERIFY_X509_STRICT
+                  sets = get(SETS, {"Authorization": "Bearer " + token}, ctx)["items"]
+                  rels = get(RELEASES, {"Accept": "application/vnd.github+json",
+                                        "User-Agent": "homelab-arc-runner-pin-check"})
+                  stable = sorted({ver(r["tag_name"]) for r in rels
+                                   if not r["prerelease"] and not r["draft"]})
+                  if not stable:
+                      raise SystemExit("no stable actions/runner releases parsed")
+                  latest = ".".join(map(str, stable[-1]))
+                  minors = {v[:2] for v in stable}
+
+                  lines = ["# TYPE arc_runner_pin_minors_behind gauge"]
+                  for s in sets:
+                      name = s["metadata"]["name"]
+                      for c in s["spec"]["template"]["spec"]["containers"]:
+                          if c["name"] != "runner":
+                              continue
+                          tag = c["image"].rsplit(":", 1)[1]
+                          behind = sum(1 for m in minors if m > ver(tag)[:2])
+                          lines.append(
+                              f'arc_runner_pin_minors_behind{{scale_set="{name}",'
+                              f'pinned="{tag}",latest="{latest}"}} {behind}'
+                          )
+                          print(f"{name}: pinned {tag}, latest {latest}, minors behind {behind}")
+                  if len(lines) == 1:
+                      raise SystemExit("no runner containers found in arc-runners scale sets")
+
+                  body = ("\n".join(lines) + "\n").encode()
+                  req = urllib.request.Request(PUSH, data=body, method="PUT")
+                  urllib.request.urlopen(req, timeout=10).close()
+                  print(f"pushed {len(lines) - 1} series")
+              securityContext:
+                allowPrivilegeEscalation: false
+                readOnlyRootFilesystem: true
+                capabilities:
+                  drop: ["ALL"]
+              resources:
+                requests:
+                  cpu: 10m
+                  memory: 32Mi
+                limits:
+                  cpu: 200m
+                  memory: 96Mi

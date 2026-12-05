@@ -1,0 +1,6 @@
+name: cnpg
+namespace: cnpg-system
+helmRepo: https://cloudnative-pg.github.io/charts
+chart: cloudnative-pg
+version: 0.29.1
+valuesPath: argocd/cnpg-system/cnpg/values/microk8s.yaml

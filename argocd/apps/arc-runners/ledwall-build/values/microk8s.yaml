@@ -1,0 +1,71 @@
+# GitHub Actions Runner Scale Set for example/ledwall image builds. Only the
+# `image` job of ledwall's release.yml (on a vX.Y.Z tag) uses it:
+#   runs-on: ledwall-build
+#
+# Why a second pool: buildah needs root and a few capabilities to unpack
+# layers, and PR code (often agent-written) should never run with those. PR
+# checks run on the locked-down ledwall-ci pool; this one only ever sees a
+# tag the owner pushed, after ledwall-ci has passed the tests on it.
+#
+# The container is the fleet-builder recipe (docker/openclaw-cli/build.sh),
+# already proven in this namespace: root, not privileged, the seven
+# capabilities below, seccomp and AppArmor unconfined (layer extraction
+# remounts, which the default AppArmor profile denies), vfs storage on an
+# emptyDir, chroot isolation. The job installs buildah from Ubuntu's archive.
+# Network is the arc-runners Calico policy: public HTTP/HTTPS (base image,
+# PyPI, Debian/Ubuntu archives) and the registry's :5000 for the push.
+# docs/infrastructure/arc-self-hosted-runners.md "ledwall runner sets".
+
+githubConfigUrl: "https://github.com/example/ledwall"
+githubConfigSecret: ledwall-github-app-secret  # SopsSecret in ../ledwall-ci/secrets/
+
+runnerScaleSetName: "ledwall-build"
+
+controllerServiceAccount:
+  namespace: arc-system
+  name: actions-runner-controller-gha-rs-controller
+
+# One build at a time: vfs expands every layer, and the node is shared.
+minRunners: 0
+maxRunners: 1
+
+template:
+  spec:
+    containers:
+      - name: runner
+        # Bump together with ../gha-runner-scale-set/values/microk8s.yaml.
+        image: ghcr.io/actions/actions-runner:2.338.2
+        command: ["/home/runner/run.sh"]
+        env:
+          # run-helper.sh refuses uid 0 without it.
+          - name: RUNNER_ALLOW_RUNASROOT
+            value: "1"
+          - name: STORAGE_DRIVER
+            value: vfs
+          - name: BUILDAH_ISOLATION
+            value: chroot
+        securityContext:
+          privileged: false
+          runAsUser: 0
+          runAsNonRoot: false
+          seccompProfile:
+            type: Unconfined
+          appArmorProfile:
+            type: Unconfined
+          capabilities:
+            add: ["SETUID", "SETGID", "SYS_CHROOT", "MKNOD", "DAC_OVERRIDE", "CHOWN", "FOWNER"]
+        resources:
+          requests:
+            cpu: 200m
+            memory: 512Mi
+          limits:
+            cpu: "2"
+            memory: 4Gi
+        volumeMounts:
+          - name: containers
+            mountPath: /var/lib/containers
+    volumes:
+      # The image is ~250 MB; vfs stores each layer fully expanded.
+      - name: containers
+        emptyDir:
+          sizeLimit: 20Gi

@@ -1,0 +1,6 @@
+name: openebs-lvm
+namespace: storage
+helmRepo: https://openebs.github.io/lvm-localpv
+chart: lvm-localpv
+version: 1.10.1
+valuesPath: argocd/storage/openebs/values/microk8s.yaml

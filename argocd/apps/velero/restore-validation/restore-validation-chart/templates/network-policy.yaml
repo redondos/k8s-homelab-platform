@@ -1,0 +1,45 @@
+---
+# The scratch namespace holds a live copy of the restored workload (for
+# open-webui: the chat history and user DB, and the same WEBUI_SECRET_KEY as
+# production, so a live session cookie is valid against the copy). No other
+# policy selects this namespace and Calico allows endpoints nothing selects,
+# so without this it would be reachable from every policy-less namespace and
+# have unrestricted egress for the ~10 minutes a month it exists.
+#
+# Allowed: DNS, traffic inside the namespace (open-webui -> its redis).
+# Everything else denied, in both directions. Kubelet probes are host-sourced
+# and bypass Calico policy, so readiness still works. Cluster-scoped, so it is
+# in force before the namespace is created.
+apiVersion: crd.projectcalico.org/v1
+kind: GlobalNetworkPolicy
+metadata:
+  name: {{ .Values.testNamespace }}-isolate
+  labels:
+    app.kubernetes.io/name: restore-validation
+    app.kubernetes.io/component: dr-testing
+spec:
+  order: 30
+  namespaceSelector: kubernetes.io/metadata.name == {{ .Values.testNamespace | squote }}
+  types:
+    - Ingress
+    - Egress
+  ingress:
+    - action: Allow
+      source:
+        namespaceSelector: kubernetes.io/metadata.name == {{ .Values.testNamespace | squote }}
+  egress:
+    - action: Allow
+      protocol: UDP
+      destination:
+        namespaceSelector: kubernetes.io/metadata.name == 'kube-system'
+        selector: k8s-app == 'kube-dns'
+        ports: [53]
+    - action: Allow
+      protocol: TCP
+      destination:
+        namespaceSelector: kubernetes.io/metadata.name == 'kube-system'
+        selector: k8s-app == 'kube-dns'
+        ports: [53]
+    - action: Allow
+      destination:
+        namespaceSelector: kubernetes.io/metadata.name == {{ .Values.testNamespace | squote }}

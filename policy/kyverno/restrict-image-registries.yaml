@@ -1,0 +1,59 @@
+apiVersion: policies.kyverno.io/v1
+kind: ValidatingPolicy
+metadata:
+  name: restrict-image-registries
+  annotations:
+    # Wave -1: applied before the wave-0 prune of the legacy ClusterPolicy
+    # objects in the #2077 cutover, so enforcement never lapses.
+    argocd.argoproj.io/sync-wave: "-1"
+    policies.kyverno.io/title: Restrict Image Registries
+    policies.kyverno.io/category: Security
+    policies.kyverno.io/severity: medium
+    policies.kyverno.io/description: >-
+      Container images must come from an approved set of registries to
+      reduce the risk of running untrusted or typo-squatted images.
+      Deployed in Audit mode; review violations in Kyverno policy
+      reports before switching to Enforce. Docker Hub shorthand images
+      (no registry prefix, e.g. 'alpine:3.20') will appear as
+      violations — qualify them with 'docker.io/' before enforcing.
+      See improvement-roadmap.md item 5.
+spec:
+  validationActions: [Audit]
+  failurePolicy: Fail
+  # Pod-controller variants, matching the legacy ClusterPolicy's autogen
+  # (Deployment, StatefulSet, DaemonSet, ReplicaSet, Job, CronJob). Kyverno
+  # rewrites object.spec/object.metadata to the pod template for them, and
+  # drops autogen entirely if matchConstraints gains an objectSelector or
+  # excludeResourceRules, so label/annotation exclusions belong in
+  # matchConditions.
+  autogen:
+    podControllers:
+      controllers: [deployments, statefulsets, daemonsets, replicasets, jobs, cronjobs]
+  evaluation:
+    background:
+      enabled: true
+  matchConstraints:
+    namespaceSelector:
+      matchExpressions:
+        - key: kubernetes.io/metadata.name
+          operator: NotIn
+          values: [kube-system, kyverno]
+    resourceRules:
+      - apiGroups: [""]
+        apiVersions: [v1]
+        operations: [CREATE, UPDATE]
+        resources: [pods]
+  variables:
+    - name: allowed
+      expression: "['docker.example.home/', 'docker.io/', 'ghcr.io/', 'lscr.io/', 'nvcr.io/', 'quay.io/', 'registry.k8s.io/', 'oci.trueforge.org/']"
+  validations:
+    - expression: "object.spec.containers.all(c, variables.allowed.exists(p, c.image.startsWith(p)))"
+      message: >-
+        Image is not from an approved registry. Allowed: docker.example.home,
+        docker.io, ghcr.io, lscr.io, nvcr.io, quay.io, registry.k8s.io,
+        oci.trueforge.org.
+    - expression: "object.spec.?initContainers.orValue([]).all(c, variables.allowed.exists(p, c.image.startsWith(p)))"
+      message: >-
+        Init container image is not from an approved registry. Allowed:
+        docker.example.home, docker.io, ghcr.io, lscr.io, nvcr.io,
+        quay.io, registry.k8s.io, oci.trueforge.org.

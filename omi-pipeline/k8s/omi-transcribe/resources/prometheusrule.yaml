@@ -1,0 +1,73 @@
+# omi transcription alerts (docs/services/omi.md, "Monitoring"). Lives with
+# the app so the whole pipeline syncs as one Application; Prometheus selects
+# every PrometheusRule (ruleSelector and ruleNamespaceSelector are {}).
+apiVersion: monitoring.coreos.com/v1
+kind: PrometheusRule
+metadata:
+  name: omi-transcribe
+  namespace: omi
+  labels:
+    release: prometheus
+    app.kubernetes.io/name: omi-worker
+    app.kubernetes.io/part-of: omi
+spec:
+  groups:
+    - name: omi.transcribe
+      rules:
+        # Hourly canary through ingress-nginx, ingest, worker and the speech
+        # pod. Three missed runs, as for SpeechApiCanaryStale.
+        - alert: OmiCanaryStale
+          expr: |
+            (
+              time() - max by (namespace, cronjob) (
+                kube_cronjob_status_last_successful_time{namespace="omi", cronjob="omi-canary"} > 0
+                  or
+                kube_cronjob_created{namespace="omi", cronjob="omi-canary"}
+              )
+            ) > 3 * 3600 + 900
+              or
+            absent(kube_cronjob_created{namespace="omi", cronjob="omi-canary"})
+          for: 10m
+          labels:
+            severity: critical
+            category: uptime
+          annotations:
+            summary: "Omi canary has not passed in over 3 h (upload -> transcript)"
+            description: |
+              The hourly `omi/omi-canary` Job has not uploaded a synthetic chunk and found its transcript for 3 runs, or the CronJob is gone. Pendant audio may still be arriving but is not being transcribed, or uploads are failing. Its log names the failing step: `kubectl -n omi logs -l app.kubernetes.io/name=omi-canary --tail=5`. Then `kubectl -n omi get pods`, `kubectl -n omi logs deploy/omi-worker --tail=20` (counts only) and the speech pod (`kubectl -n ai get pods -l app=speech`). Run one by hand: `kubectl -n omi create job --from=cronjob/omi-canary omi-canary-manual`.
+            runbook: "docs/services/omi.md"
+        # The worker drains every 30 min, so a chunk normally waits < 35 min.
+        # Two hours is four missed batches: the backlog is what tells "idle"
+        # from "broken" (no audio is not an alert).
+        - alert: OmiTranscribeBacklog
+          expr: max(omi_worker_oldest_pending_age_seconds{namespace="omi"}) > 2 * 3600
+          for: 15m
+          labels:
+            severity: warning
+            category: data-integrity
+          annotations:
+            summary: "Omi chunks have waited over 2 h for transcription"
+            description: |
+              {{ $value | humanizeDuration }} is the age of the oldest chunk in the omi inbox. Audio is safe in the inbox; transcripts are behind. Usual cause: the speech pod cannot serve (`omi_worker_chunks_total{result="speech_error"}` climbing; `kubectl -n ai get pods -l app=speech`, VRAM on node1). Worker log: `kubectl -n omi logs deploy/omi-worker --tail=20`.
+            runbook: "docs/services/omi.md"
+        - alert: OmiChunkQuarantined
+          expr: increase(omi_worker_chunks_total{namespace="omi", result="quarantined"}[1h]) > 0
+          labels:
+            severity: warning
+            category: data-integrity
+          annotations:
+            summary: "An omi chunk failed transcription 3 times and was moved to failed/"
+            description: |
+              omi-worker gave up on a chunk (the speech API rejected it, or its audio did not match its sidecar hash) and moved it, untouched, to failed/<device>/<date>/ on the omi share. Nothing is deleted. The worker log has the reason class: `kubectl -n omi logs deploy/omi-worker | grep quarantined`. Do not open the file: omi content is in the Data Boundary's absolute area. To retry, the owner moves it back into inbox/.
+            runbook: "docs/services/omi.md"
+        - alert: OmiWorkerDown
+          expr: absent(up{namespace="omi", pod=~"omi-worker-.*"} == 1)
+          for: 15m
+          labels:
+            severity: warning
+            category: uptime
+          annotations:
+            summary: "omi-worker is not being scraped"
+            description: |
+              No healthy omi-worker scrape for 15 min. Chunks pile up in the inbox (safe, but untranscribed). `kubectl -n omi get pods -l app.kubernetes.io/name=omi-worker` and `kubectl -n omi describe pod -l app.kubernetes.io/name=omi-worker`; /healthz fails when the omi share is missing or not writable.
+            runbook: "docs/services/omi.md"

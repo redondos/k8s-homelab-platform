@@ -1,0 +1,4 @@
+name: bitcoin-monitoring
+namespace: bitcoin
+chartPath: argocd/bitcoin/bitcoin-monitoring
+valuesPath: argocd/bitcoin/bitcoin-monitoring/values/microk8s.yaml

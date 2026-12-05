@@ -1,0 +1,60 @@
+# sops-secrets-operator (isindir/sops-secrets-operator)
+#
+# Watches SopsSecret CRDs cluster-wide and decrypts them into native K8s
+# Secrets. The operator's age private key must exist as a Secret named
+# `sops-age-key` in the `sops-system` namespace before this app syncs;
+# bootstrap procedure documented in docs/operations/sops-secrets-management.md.
+
+namespaced: false  # watch SopsSecret resources in all namespaces
+
+# Mount the cluster age private key into the operator pod.
+# The K8s Secret must contain a `keys.txt` data key with the age private key.
+secretsAsFiles:
+  - name: sops-age-key
+    mountPath: /var/run/sops/age
+    secretName: sops-age-key
+
+# Tell sops where to find the age private key.
+extraEnv:
+  - name: SOPS_AGE_KEY_FILE
+    value: /var/run/sops/age/keys.txt
+
+securityContext:
+  enabled: true
+  runAsNonRoot: true
+  runAsUser: 13001
+  runAsGroup: 13001
+  fsGroup: 13001
+  seccompProfileType: RuntimeDefault
+  container:
+    enabled: true
+    capabilities:
+      drop:
+        - ALL
+      add: []  # explicitly empty — chart default adds NET_BIND_SERVICE which the manager doesn't need
+
+resources:
+  requests:
+    cpu: 10m
+    memory: 144Mi  # 7d p50 140 MiB, p95 140 (#1064 item 8, 2026-10-20)
+  limits:
+    cpu: 500m
+    memory: 256Mi
+
+logging:
+  level: info
+  encoder: json
+  stacktraceLevel: error
+
+# Off (#1528). In charts 0.26.0-0.29.1 this key renders only a ServiceMonitor — no
+# Service, no containerPort — and that ServiceMonitor scrapes port `https`
+# with TLS while the manager serves plain HTTP on :8080, so it never had a
+# target (`up{namespace="sops-system"}` empty, 2026-11-02). The operator's own
+# counters (`sopssecrets_reconcilation_failures_total` & co.) carry no
+# labels; per-object state is watched through the ArgoCD SopsSecret health
+# check instead (docs/operations/sops-secrets-management.md).
+metrics:
+  enabled: false
+
+rbac:
+  enabled: true

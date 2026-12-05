@@ -1,0 +1,122 @@
+# led-visualsgen — MicroK8s values.
+#
+# Modality 2 of the LED pipeline (issue: three-modality MatrixPortal display):
+#   1. Mac tethered  — Chromatik -> bridge.py -> USB CDC (unchanged, no cluster)
+#   2. THIS          — hermes -> led-visualsgen -> baked GIFs for two panels -> push to /p/<id>/stream
+#   3. Standalone    — the panel's own /gifs/ flash playlist (fallback)
+#
+# Source: ~/src/projects/visuals/ledwall (private repo example/ledwall),
+# visualsgen/server.py + ui.html on top of the ledwall/ package and the fx/
+# effects it previews.
+
+image:
+  repository: docker.example.home/led-visualsgen
+  # Released by tag from example/ledwall: pushing vX.Y.Z runs its
+  # release.yml on the cluster's ledwall-build runners, which push
+  # led-visualsgen:X.Y.Z (native amd64). ledwall docs/visualsgen-deploy.md
+  # "Release". Pin only versions that workflow published.
+  # Bump here and in the chart's values.yaml together.
+  tag: "0.34.3"
+
+# A second interface on the boards' WiFi, for live frame streaming (0.7.0,
+# `kind: stream`). The MatrixPortals sit on the Google-WiFi "<ssid>" SSID
+# (198.51.100.0/24) *behind its NAT*: they can reach the VIP on the main LAN,
+# but nothing on the main LAN can open a connection to them. The node's own
+# wlp6s0 is on that SSID, so an ipvlan L2 leg there (the same `wifi-static`
+# attachment home-assistant and go2rtc use, referenced across the
+# namespace) gives this pod a 198.51.100.x address from which the S3's frame
+# port :5001 is one hop away. Static IPs in use on that attachment: .240
+# (home-assistant), .241 (go2rtc); this is .242 — keep
+# docs/infrastructure/multus-troubleshooting.md's table in step.
+#
+# Deliberately NO "gateway": with one, static IPAM installs a default route
+# via eth1 and every reply to the boards' NATed 192.0.2.x source addresses
+# (their GET /current.gif, /stream) would leave through the WiFi router
+# instead of back down eth0 — asymmetric, dead. Without it eth1 carries only
+# the connected 198.51.100.0/24 route and everything else stays on eth0, so
+# no update-routes init container is needed either. Calico does not police
+# eth1 (it manages the calico veth only), which is why visuals-allow's
+# egress list does not mention :5001.
+podAnnotations:
+  k8s.v1.cni.cncf.io/networks: |
+    [
+      {
+        "name": "wifi-static",
+        "namespace": "home-assistant",
+        "interface": "eth1",
+        "ips": ["198.51.100.242/24"]
+      }
+    ]
+
+# The S3's address on that WiFi, for the streamer. Google WiFi hands it the
+# same lease every time (observed since 2026-09); if it ever moves, this is
+# the one place to change.
+env:
+  - name: STREAM_HOST_S3
+    value: "198.51.100.195"
+  # The ⓘ's link from a declared session to what that session did (0.21.0,
+  # #1430): hermes' Langfuse project, traced metadata-only. Keyed by the
+  # namespace the server attributes the declaration to, so gualicho
+  # (hermes-private, never traced) never gets a link. The browser opens it
+  # behind Cloudflare Access; this pod holds no Langfuse key and needs no new
+  # network path.
+  - name: SESSION_LINKS
+    value: '{"hermes": "https://langfuse.example.com/project/hermes-ohmniscient/sessions/{session}"}'
+
+service:
+  type: LoadBalancer
+  port: 8080
+  # PINNED MetalLB VIP from local-addresspool (192.0.2.150-159). The
+  # MatrixPortal cannot resolve cluster DNS and has no UI to re-point, so the
+  # panel's poll URL — http://192.0.2.159:8080/current.gif — is compiled into
+  # its firmware config and this address must never float.
+  #
+  # Why .159: it is the ONLY free address in the pool. Live allocation on
+  # 2026-08-16 (kubectl get svc -A, type=LoadBalancer — auto-assigned VIPs do
+  # NOT appear anywhere in this repo, so a repo grep is not an audit; .158
+  # looked free that way and was actually plex/readarr's):
+  #   .150 radarr  .151 speedtest  .152 sonarr  .153 plex  .154 ingress-nginx
+  #   .155 pihole (x3, shared-ip)  .156 tor-exit (freed 2026-10-29)  .157 bitcoin-p2p
+  #   .158 readarr
+  # If this ever collides again, check `kubectl get svc -A` for a free VIP
+  # before growing the pool itself (metallb local-addresspool, 150-159).
+  loadBalancerIPs: "192.0.2.159"
+
+# The web UI for humans. All hosts land on ingress-nginx (.154):
+# *.node1.example.home and *.example.com are wildcard records already. Public
+# access rides the Cloudflare Access wildcard SSO like every example.com
+# host; non-browser clients keep using $VISUALS_API or the VIP. The visuals
+# GNP needed a matching ingress-nginx allow (resources/global-network-policy.yaml).
+#
+# led.* were led-picker's (hermes ns, a hand-installed app-template release,
+# never in this repo). 0.6.0 absorbed it: the catalog is served and written
+# by led-visualsgen (GET/PUT /catalog), the UI picks from it, hermes uploads
+# to it. The release was `helm -n hermes uninstall led-picker`'d on
+# 2026-10-24 and its hosts simply point here now, so old bookmarks work.
+ingress:
+  enabled: true
+  className: public
+  hosts:
+    - host: visuals.example.home
+    - host: visuals.example.com
+    - host: led.example.home
+    - host: led.example.com
+
+# Two GIF pipelines (m4/ and s3/) in one PVC, each holding a <=700KB or <=3MB GIF plus metadata
+# and device-report sidecars. Retain-policy nfs class, so the claim outliving a chart change is
+# fine; the content is regenerable anyway.
+persistence:
+  storageClass: nfs
+  size: 100Mi
+
+# A bake is a burst of single-core numpy/PIL: 0.2s for a 150-frame particles
+# loop in this image on an M2 (2.2s for the first bake of a cold process,
+# which pays numpy/PIL import). One CPU is headroom for that burst; the
+# request floor keeps it off a throttled sliver while it renders.
+resources:
+  requests:
+    cpu: 100m
+    memory: 128Mi
+  limits:
+    cpu: "1"
+    memory: 512Mi

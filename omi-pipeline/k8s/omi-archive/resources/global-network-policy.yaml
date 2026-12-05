@@ -1,0 +1,30 @@
+# The archive jobs reach Backblaze B2 over HTTPS (api*.backblazeb2.com and
+# the pod*.backblaze.com upload hosts, whose addresses B2 does not publish),
+# so egress is public IPv4 :443 only, never the LAN or cluster ranges. DNS
+# comes from omi-allow and everything else is denied by omi-deny-rest
+# (argocd/omi/omi-ingest). The NFS mount is made by the kubelet, not the pod.
+apiVersion: crd.projectcalico.org/v1
+kind: GlobalNetworkPolicy
+metadata:
+  name: omi-archive-allow
+spec:
+  namespaceSelector: kubernetes.io/metadata.name == 'omi'
+  selector: app.kubernetes.io/name in {'omi-archiver', 'omi-archive-verify', 'omi-archive-delete'}
+  order: 100
+  types:
+    - Egress
+  egress:
+    - action: Allow
+      protocol: TCP
+      destination:
+        nets:
+          - 0.0.0.0/0
+        notNets:
+          - 10.0.0.0/8
+          - 172.16.0.0/12
+          - 192.168.0.0/16
+          - 100.64.0.0/10
+          - 169.254.0.0/16
+          - 127.0.0.0/8
+        ports:
+          - 443

@@ -1,0 +1,146 @@
+---
+# Policy 0: Allow egress to Kubernetes API server (must precede deny-private)
+# cert-manager controller, webhook, and cainjector all need the kube API:
+#   - controller: watches Certificate/Issuer CRDs, creates/updates Secrets
+#   - webhook: registers and updates ValidatingWebhookConfiguration
+#   - cainjector: injects CA bundles into webhook configurations
+apiVersion: crd.projectcalico.org/v1
+kind: GlobalNetworkPolicy
+metadata:
+  name: cert-manager-allow-kube-api
+spec:
+  namespaceSelector: kubernetes.io/metadata.name == 'cert-manager'
+  order: 40
+  types:
+    - Egress
+  egress:
+    - action: Allow
+      protocol: TCP
+      destination:
+        nets:
+          - 198.51.100.3/32
+        ports:
+          - 16443
+---
+# Policy: Allow Cloudflare DNS servers for DNS-01 validation
+# Cloudflare's nameservers include both public IPs (173.245.x.x) and private
+# IPs (172.64.x.x, 108.162.x.x) that would otherwise be blocked by deny-private.
+apiVersion: crd.projectcalico.org/v1
+kind: GlobalNetworkPolicy
+metadata:
+  name: cert-manager-allow-cloudflare-dns
+spec:
+  namespaceSelector: kubernetes.io/metadata.name == 'cert-manager'
+  order: 45
+  types:
+    - Egress
+  egress:
+    - action: Allow
+      protocol: UDP
+      destination:
+        nets:
+          - 173.245.58.0/24    # Cloudflare public DNS
+          - 173.245.59.0/24
+          - 172.64.32.0/20     # Cloudflare private DNS
+          - 108.162.192.0/20
+        ports:
+          - 53
+---
+# Policy A: Deny all TCP to private networks (defense-in-depth)
+# cert-manager needs the kube API (allowed above at order 40) and DNS.
+# The controller may need public internet egress for ACME challenges
+# (Let's Encrypt), but does not need access to other cluster services.
+# DNS (port 53) is exempted so kube-dns resolution works.
+apiVersion: crd.projectcalico.org/v1
+kind: GlobalNetworkPolicy
+metadata:
+  name: cert-manager-deny-private
+spec:
+  namespaceSelector: kubernetes.io/metadata.name == 'cert-manager'
+  order: 50
+  types:
+    - Egress
+  egress:
+    - action: Deny
+      protocol: TCP
+      destination:
+        nets:
+          - 10.0.0.0/8
+          - 172.16.0.0/12
+          - 192.168.0.0/16
+        notPorts:
+          - 53
+---
+# Policy B: Allowlist for approved traffic
+#
+# Egress:
+#   - DNS (kube-dns via UDP)
+#   - HTTPS (TCP 443, public internet) for ACME challenges and CRL/OCSP
+#     checks when configured with a public issuer
+#
+# Ingress:
+#   - K8s API server -> webhook (port 10250) for validating/mutating
+#     admission requests on cert-manager CRDs
+#   - Prometheus metrics scraping from observability namespace:
+#     controller (port 9402), webhook (port 9402)
+#   - Intra-namespace communication between controller, webhook,
+#     and cainjector
+apiVersion: crd.projectcalico.org/v1
+kind: GlobalNetworkPolicy
+metadata:
+  name: cert-manager-allow
+spec:
+  namespaceSelector: kubernetes.io/metadata.name == 'cert-manager'
+  order: 100
+  types:
+    - Egress
+    - Ingress
+  egress:
+    # DNS resolution — internal (kube-dns)
+    - action: Allow
+      protocol: UDP
+      destination:
+        selector: k8s-app == 'kube-dns'
+        namespaceSelector: kubernetes.io/metadata.name == 'kube-system'
+        ports:
+          - 53
+    # DNS resolution — external (for DNS-01 ACME validation with Cloudflare)
+    - action: Allow
+      protocol: UDP
+      destination:
+        ports:
+          - 53
+    # HTTPS — ACME challenges (Let's Encrypt), CRL/OCSP endpoints
+    - action: Allow
+      protocol: TCP
+      destination:
+        ports:
+          - 443
+    # Intra-namespace (controller <-> webhook, cainjector <-> webhook)
+    - action: Allow
+      protocol: TCP
+      destination:
+        namespaceSelector: kubernetes.io/metadata.name == 'cert-manager'
+  ingress:
+    # K8s API server -> cert-manager webhook admission endpoint
+    - action: Allow
+      protocol: TCP
+      source:
+        nets:
+          - 198.51.100.3/32
+      destination:
+        ports:
+          - 10250
+    # Prometheus metrics scraping (ServiceMonitor)
+    - action: Allow
+      protocol: TCP
+      source:
+        namespaceSelector: kubernetes.io/metadata.name == 'observability'
+      destination:
+        ports:
+          - 9402
+    # Intra-namespace communication
+    - action: Allow
+      protocol: TCP
+      source:
+        namespaceSelector: kubernetes.io/metadata.name == 'cert-manager'

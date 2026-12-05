@@ -1,0 +1,50 @@
+apiVersion: policies.kyverno.io/v1
+kind: ValidatingPolicy
+metadata:
+  name: require-labels
+  annotations:
+    # Wave -1: applied before the wave-0 prune of the legacy ClusterPolicy
+    # objects in the #2077 cutover, so enforcement never lapses.
+    argocd.argoproj.io/sync-wave: "-1"
+    policies.kyverno.io/title: Require Labels
+    policies.kyverno.io/category: Best Practices
+    policies.kyverno.io/severity: low
+    policies.kyverno.io/description: >-
+      Pods must have app.kubernetes.io/name and app.kubernetes.io/part-of
+      labels for observability, service discovery, and operational tooling.
+spec:
+  validationActions: [Audit]
+  failurePolicy: Fail
+  # No pod-controller variants, as with the legacy ClusterPolicy (its
+  # exclusion switched autogen off). Omitting spec.autogen would NOT do that:
+  # a ValidatingPolicy on pods gets all six controller kinds by default.
+  autogen:
+    podControllers:
+      controllers: []
+  evaluation:
+    background:
+      enabled: true
+  matchConstraints:
+    namespaceSelector:
+      matchExpressions:
+        - key: kubernetes.io/metadata.name
+          operator: NotIn
+          values: [kube-system, kyverno]
+    resourceRules:
+      - apiGroups: [""]
+        apiVersions: [v1]
+        operations: [CREATE, UPDATE]
+        resources: [pods]
+  validations:
+    - expression: "object.metadata.?labels[?'app.kubernetes.io/name'].orValue('') != ''"
+      message: "The label 'app.kubernetes.io/name' is required."
+    # OpenClaw gateway pods are rendered by openclaw-operator, which does not
+    # emit app.kubernetes.io/part-of and has no CR field for pod labels.
+    # Injecting the label into the StatefulSet template made the template hash
+    # flip-flop on every operator restart (agent-d: 245 StatefulSet
+    # generations), so these pods are exempt instead; see
+    # docs/operations/incident-2026-10-23-openclaw-label-flipflop-gateway-rollouts.md
+    - expression: >-
+        object.metadata.?labels[?'app.kubernetes.io/managed-by'].orValue('') == 'openclaw-operator' ||
+        object.metadata.?labels[?'app.kubernetes.io/part-of'].orValue('') != ''
+      message: "The label 'app.kubernetes.io/part-of' is required."

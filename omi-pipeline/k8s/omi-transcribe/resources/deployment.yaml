@@ -1,0 +1,102 @@
+# omi-worker: transcribes Omi pendant chunks (docs/services/omi.md, "Transcription").
+# Drains inbox/ every 30 min through the shared speech pod's omi port
+# (speech.ai.svc:8001: transcription + diarization), names enrolled voices
+# from speakers/registry.json, and files audio/, transcripts/ and the day's
+# _manifest.json. Canary chunks are taken at once and filed under canary/.
+# Image: docker/omi-ingest/ (one image for the namespace), worker.py.
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: omi-worker
+  namespace: omi
+  labels:
+    app.kubernetes.io/name: omi-worker
+    app.kubernetes.io/part-of: omi
+spec:
+  replicas: 1
+  # One writer: the day's _manifest.json is read-modify-write, so two workers
+  # during a rollout could drop each other's entries. A chunk is only removed
+  # from the inbox after it is filed, so the gap loses nothing.
+  strategy:
+    type: Recreate
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: omi-worker
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: omi-worker
+        app.kubernetes.io/part-of: omi
+    spec:
+      automountServiceAccountToken: false
+      enableServiceLinks: false
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 10001
+        runAsGroup: 10001
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: worker
+          image: docker.example.home/omi-ingest:0.9.0
+          imagePullPolicy: IfNotPresent
+          command: ["python", "/app/worker.py"]
+          env:
+            - name: OMI_DATA
+              value: /data
+            - name: OMI_SPEECH_URL
+              value: http://speech.ai.svc.cluster.local:8001
+            - name: OMI_SPEECH_MODEL
+              value: stt
+            # Written into every transcript. The speech pod does not expose
+            # its model on 8001, so keep this in step with
+            # argocd/ai/speech/speech-chart (model and LocalAI version).
+            - name: OMI_MODEL_LABEL
+              value: "parakeet-tdt-0.6b-v3 (parakeet-cpp, LocalAI v4.12.1, speech chart 1.1.0)"
+            - name: OMI_BATCH_INTERVAL
+              value: "1800"
+            - name: OMI_SPEAKER_THRESHOLD
+              value: "0.5"
+            - name: OMI_TZ
+              value: America/New_York
+          ports:
+            - name: metrics
+              containerPort: 9090
+              protocol: TCP
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop:
+                - ALL
+          startupProbe:
+            httpGet:
+              path: /healthz
+              port: metrics
+            periodSeconds: 5
+            failureThreshold: 24
+          livenessProbe:
+            httpGet:
+              path: /healthz
+              port: metrics
+            periodSeconds: 60
+            failureThreshold: 3
+          resources:
+            requests:
+              cpu: 20m
+              memory: 64Mi
+            limits:
+              cpu: 500m
+              memory: 256Mi
+          volumeMounts:
+            - name: data
+              mountPath: /data
+            - name: tmp
+              mountPath: /tmp
+      volumes:
+        - name: data
+          persistentVolumeClaim:
+            claimName: omi-data
+        - name: tmp
+          emptyDir:
+            sizeLimit: 16Mi

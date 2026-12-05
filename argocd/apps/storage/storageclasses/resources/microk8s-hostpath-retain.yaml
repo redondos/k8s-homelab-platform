@@ -1,0 +1,50 @@
+---
+# Hostpath StorageClass that provisions volumes with `reclaimPolicy: Retain`.
+#
+# Every CNPG Postgres cluster uses this class. Deleting a PVC - by hand, by an
+# ArgoCD prune, or by an operator recreating an instance - leaves the
+# PersistentVolume and its data on disk, to be reclaimed deliberately.
+#
+# WHY THIS EXISTS AS A SEPARATE CLASS
+#
+# `microk8s-hostpath` is `reclaimPolicy: Delete` and cannot be changed: the
+# field is immutable on a StorageClass, and the class is managed by the MicroK8s
+# hostpath-storage addon, which would recreate it anyway. The two other classes
+# in this repo that tried to declare Retain (`nfs`, `openebs-lvm-default`) both
+# still report `Delete` live for exactly that reason. A new class is the only
+# mechanism that actually works.
+#
+# WHAT IT COST TO LEARN THIS
+#
+# On 2026-08-17 an ArgoCD cross-Application move pruned the media/psql Cluster.
+# CNPG deleted the PVC, the PV was `reclaimPolicy: Delete` because
+# `microk8s-hostpath` defaults that way, and 13 databases were gone from disk.
+# The restore took ~2h and lost ~35s of writes. Full write-up:
+# docs/operations/incident-2026-08-17-media-psql-pruned.md
+#
+# The six existing database PVs were patched to Retain by hand that night. This
+# class is what makes it true for volumes that do not exist yet - a restore, an
+# instance replacement, or a new database.
+#
+# SCOPE
+#
+# Databases only, deliberately. Provisioning parameters are otherwise identical
+# to `microk8s-hostpath`, so a PVC can be pointed here with no other change.
+# The ~51 non-database volumes still on `Delete` are tracked separately; see the
+# Prevention section of the incident document.
+apiVersion: storage.k8s.io/v1
+kind: StorageClass
+metadata:
+  name: microk8s-hostpath-retain
+  labels:
+    app.kubernetes.io/part-of: storage
+  annotations:
+    # Not a candidate for the cluster-wide default. Opting in is the point:
+    # a volume lands here because a manifest asked for it.
+    storageclass.kubernetes.io/is-default-class: "false"
+provisioner: microk8s.io/hostpath
+reclaimPolicy: Retain
+# Matches microk8s-hostpath. Binding waits for a consuming pod, so the volume is
+# created on the node that will use it - required on this single-node cluster and
+# harmless if it ever grows.
+volumeBindingMode: WaitForFirstConsumer

@@ -1,0 +1,52 @@
+# Writer side of the omi directory, 192.0.2.4:/volume1/data/microk8s/omi.
+# The directory and inbox/ exist, 10001:10001 mode 0750 (created 2026-11-18
+# from a throwaway pod), so uid 568 (the media *arr apps that mount all of
+# /volume1/data, #2108) cannot enter it. A dedicated Synology share is the
+# intended home once #2108 is resolved.
+#
+# Static PV, pre-bound to omi/omi-data, Retain: deleting the PVC or the
+# Application never touches the recordings. ClusterPolicy/omi-nfs-guard
+# rejects any PV on this path bound elsewhere, and any inline nfs mount of it.
+# The agent-reader reader PV comes in a later PR.
+apiVersion: v1
+kind: PersistentVolume
+metadata:
+  name: omi-data-writer
+  annotations:
+    argocd.argoproj.io/sync-wave: "-1"
+  labels:
+    app.kubernetes.io/name: omi-data
+    app.kubernetes.io/part-of: omi
+spec:
+  capacity:
+    storage: 2Ti
+  volumeMode: Filesystem
+  accessModes:
+    - ReadWriteMany
+  persistentVolumeReclaimPolicy: Retain
+  storageClassName: ""
+  claimRef:
+    namespace: omi
+    name: omi-data
+  nfs:
+    server: 192.0.2.4
+    path: /volume1/data/microk8s/omi
+---
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: omi-data
+  namespace: omi
+  annotations:
+    argocd.argoproj.io/sync-wave: "-1"
+  labels:
+    app.kubernetes.io/name: omi-data
+    app.kubernetes.io/part-of: omi
+spec:
+  accessModes:
+    - ReadWriteMany
+  storageClassName: ""
+  volumeName: omi-data-writer
+  resources:
+    requests:
+      storage: 2Ti

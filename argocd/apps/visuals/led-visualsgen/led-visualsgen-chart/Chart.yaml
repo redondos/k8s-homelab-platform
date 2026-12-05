@@ -1,0 +1,18 @@
+apiVersion: v2
+name: led-visualsgen
+description: |
+  GIF bakery for two Adafruit MatrixPortal boards: M4 (64x32 HUB75) and S3 (64x64).
+
+  Renders animated GIF loops with the same numpy/PIL generators the Mac-tethered USB
+  bridge streams (the ledwall package: ledwall.gen, imported by visualsgen/server.py)
+  and serves them over panel-scoped HTTP routes with strong ETags. The web UI is at /;
+  hermes POSTs /pattern to change content, and panels hold /p/<id>/stream open to receive
+  NEW <etag> push events when a bake lands (no polling). Each panel stores its GIF and
+  metadata in /data/<id>/. The S3's on-board effects are switched (POST /p/<id>/ctl) and
+  tuned (POST /p/<id>/knob, schema at GET /fx, numpy previews at /fx/<name>/preview.gif)
+  down the same stream as CTL lines. No Mac in that path.
+
+  Source: ~/src/projects/visuals/ledwall (private repo example/ledwall), visualsgen/
+version: 0.33.3
+appVersion: "0.34.3"
+type: application

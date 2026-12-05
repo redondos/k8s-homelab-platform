@@ -1,0 +1,58 @@
+---
+# Loki ruler rules — model output in LiteLLM's container log (#1466).
+#
+# Delivered by the `loki-sc-rules` sidecar from the `loki_rule` label (see
+# loki-rules-hermes.yaml and argocd/observability/loki/values/microk8s.yaml).
+#
+# WHY. Ollama's tool-call parser fails with `error parsing tool call:
+# raw='<the model's output>', err=...`. LiteLLM logs that text verbatim, in
+# its ERROR line and in the traceback, and Alloy ships it to Loki (reproduced
+# 2026-10-27 with a fake provider; Loki held no such line from the production
+# pods for 2026-09-22 → 10-27).
+# `ContentLogFilter` in argocd/ai/litellm/litellm-chart/files/langfuse_redact.py
+# now replaces the quoted text with `raw=<redacted: N chars>`. This rule fires
+# if a quoted `raw=` reaches Loki again: the filter was not installed, a
+# LiteLLM upgrade moved the logging, or a provider changed the format.
+#
+# The expression matches only the quote after `raw=`, never the content, and
+# the alert carries a count. Investigate with counts and fixed tokens; never
+# print the lines (CLAUDE.md data boundary).
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: loki-rules-litellm
+  namespace: observability
+  labels:
+    loki_rule: "true"
+    app.kubernetes.io/part-of: observability
+data:
+  litellm-content.yaml: |
+    groups:
+      - name: litellm.content
+        interval: 1m
+        rules:
+          # Production pods only (`litellm-<hash>`): throwaway test pods
+          # (`tmp-*`) plant synthetic `raw='…'` text on purpose.
+          - alert: LiteLLMLogCarriesModelOutput
+            expr: |
+              sum by (namespace) (
+                count_over_time(
+                  {namespace="ai", container="litellm", pod=~"litellm-.*"} |~ `raw=\\?['"]`
+                  [1h]
+                )
+              ) > 0
+            labels:
+              severity: critical
+              category: security
+            annotations:
+              summary: "LiteLLM logged {{ $value }} line(s) quoting model output in the last hour"
+              description: >-
+                A provider error quoting model output (Ollama's `raw='…'`)
+                reached LiteLLM's container log, and from there Loki, unredacted.
+                Check that ContentLogFilter is installed (LiteLLM imports
+                langfuse_redact.py through litellm_settings.callbacks) and
+                whether a LiteLLM upgrade changed how errors are logged. Count
+                only, covering the repr-escaped form (`raw=\'`) as well:
+                `kubectl -n ai logs deploy/litellm | grep -cE "raw=[\\\\]?['\"]"`.
+                Never print the lines.
+              runbook: "docs/services/langfuse-llm-observability.md"

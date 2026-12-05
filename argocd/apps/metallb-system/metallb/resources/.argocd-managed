@@ -1,0 +1,3 @@
+# Marker: this resources/ directory is auto-deployed by ArgoCD via the
+# `apps-resources` ApplicationSet (see argocd/argocd/manifests/applicationset-resources.yaml).
+managed: true

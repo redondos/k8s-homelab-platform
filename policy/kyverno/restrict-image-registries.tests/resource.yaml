@@ -1,0 +1,169 @@
+# Test resources for restrict-image-registries ClusterPolicy.
+# Seven edge cases covering both validate rules and the full decision matrix:
+#   validate-container-registries      — images must come from an approved registry
+#   validate-init-container-registries — initContainer images must come from an approved registry
+#                                         (precondition: at least 1 initContainer present)
+---
+# Case 1: approved-pod — container image from docker.io (approved).
+# validate-container-registries:       pass  (docker.io matches docker.io/*)
+# validate-init-container-registries:  skip  (no initContainers — precondition fails)
+apiVersion: v1
+kind: Pod
+metadata:
+  name: approved-pod
+  namespace: default
+  labels:
+    app.kubernetes.io/name: approved-app
+    app.kubernetes.io/part-of: test-suite
+spec:
+  containers:
+    - name: app
+      image: docker.io/nginx:1.27.4
+      resources:
+        limits:
+          memory: "128Mi"
+          cpu: "200m"
+        requests:
+          memory: "64Mi"
+          cpu: "50m"
+---
+# Case 2: unapproved-pod — container image from gcr.io (not in allowlist).
+# validate-container-registries:       fail  (gcr.io does not match any approved pattern)
+# validate-init-container-registries:  skip  (no initContainers — precondition fails)
+apiVersion: v1
+kind: Pod
+metadata:
+  name: unapproved-pod
+  namespace: default
+  labels:
+    app.kubernetes.io/name: unapproved-app
+    app.kubernetes.io/part-of: test-suite
+spec:
+  containers:
+    - name: app
+      image: gcr.io/google-containers/pause:3.5
+      resources:
+        limits:
+          memory: "64Mi"
+          cpu: "100m"
+        requests:
+          memory: "32Mi"
+          cpu: "10m"
+---
+# Case 3: shorthand-pod — bare image name with no registry prefix.
+# Docker Hub shorthand (e.g. "nginx:1.27.4") does not match any "registry/*"
+# pattern because there is no "/" in the image name before the tag.
+# validate-container-registries:       fail  (no pattern matches "nginx:1.27.4")
+# validate-init-container-registries:  skip  (no initContainers — precondition fails)
+apiVersion: v1
+kind: Pod
+metadata:
+  name: shorthand-pod
+  namespace: default
+  labels:
+    app.kubernetes.io/name: shorthand-app
+    app.kubernetes.io/part-of: test-suite
+spec:
+  containers:
+    - name: app
+      image: nginx:1.27.4
+      resources:
+        limits:
+          memory: "128Mi"
+          cpu: "200m"
+        requests:
+          memory: "64Mi"
+          cpu: "50m"
+---
+# Case 4: approved-init-pod — both container and initContainer from approved registries.
+# validate-container-registries:       pass  (ghcr.io matches ghcr.io/*)
+# validate-init-container-registries:  pass  (quay.io matches quay.io/*)
+apiVersion: v1
+kind: Pod
+metadata:
+  name: approved-init-pod
+  namespace: default
+  labels:
+    app.kubernetes.io/name: approved-init-app
+    app.kubernetes.io/part-of: test-suite
+spec:
+  initContainers:
+    - name: init
+      image: quay.io/prometheus/node-exporter:v1.8.2
+      resources:
+        limits:
+          memory: "64Mi"
+          cpu: "100m"
+        requests:
+          memory: "32Mi"
+          cpu: "10m"
+  containers:
+    - name: app
+      image: ghcr.io/kyverno/kyverno:v1.13.4
+      resources:
+        limits:
+          memory: "256Mi"
+          cpu: "500m"
+        requests:
+          memory: "128Mi"
+          cpu: "100m"
+---
+# Case 5: unapproved-init-pod — container is approved (docker.io) but initContainer
+# is from gcr.io (not in allowlist). Splits the two rules: only the init rule fires.
+# validate-container-registries:       pass  (docker.io/nginx matches docker.io/*)
+# validate-init-container-registries:  fail  (gcr.io does not match any approved pattern)
+apiVersion: v1
+kind: Pod
+metadata:
+  name: unapproved-init-pod
+  namespace: default
+  labels:
+    app.kubernetes.io/name: unapproved-init-app
+    app.kubernetes.io/part-of: test-suite
+spec:
+  initContainers:
+    - name: init
+      image: gcr.io/google-containers/pause:3.5
+      resources:
+        limits:
+          memory: "64Mi"
+          cpu: "100m"
+        requests:
+          memory: "32Mi"
+          cpu: "10m"
+  containers:
+    - name: app
+      image: docker.io/nginx:1.27.4
+      resources:
+        limits:
+          memory: "128Mi"
+          cpu: "200m"
+        requests:
+          memory: "64Mi"
+          cpu: "50m"
+---
+# Case 6: excluded-kube-system-pod — unapproved image in kube-system; namespace exclusion.
+# validate-container-registries:       skip  (kube-system is in the namespace exclude list)
+# validate-init-container-registries:  skip  (kube-system is in the namespace exclude list)
+apiVersion: v1
+kind: Pod
+metadata:
+  name: excluded-kube-system-pod
+  namespace: kube-system
+spec:
+  containers:
+    - name: system-component
+      image: gcr.io/google-containers/pause:3.5
+---
+# Case 7: excluded-kyverno-pod — unapproved image in kyverno; namespace exclusion.
+# validate-container-registries:       skip  (kyverno is in the namespace exclude list)
+# validate-init-container-registries:  skip  (kyverno is in the namespace exclude list)
+apiVersion: v1
+kind: Pod
+metadata:
+  name: excluded-kyverno-pod
+  namespace: kyverno
+spec:
+  containers:
+    - name: kyverno-component
+      image: gcr.io/google-containers/pause:3.5

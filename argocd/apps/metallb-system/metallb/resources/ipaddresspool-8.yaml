@@ -1,0 +1,9 @@
+apiVersion: metallb.io/v1beta1
+kind: IPAddressPool
+metadata:
+  name: vpn-addresspool
+  namespace: metallb-system
+spec:
+  addresses:
+  - 198.51.100.50-198.51.100.99
+  autoAssign: true

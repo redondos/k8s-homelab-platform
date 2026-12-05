@@ -1,0 +1,23 @@
+---
+# Same provisioner and export as the `nfs` class, but the directory is
+# removed when the PVC is deleted instead of being renamed to
+# `archived-<pv>` on the NAS. Only the validation restore uses it: fs-backup
+# can restore only into volumes kubelet mounts under
+# /var/lib/kubelet/pods/<uid>/volumes/, which rules out microk8s-hostpath
+# (hostPath volumes are bind-mounted from their source path; node-agent fails
+# with "expected one matching path ... got 0"), and the LVM VG has no free
+# extents. The nfs-subdir provisioner reads these parameters per
+# StorageClass, so several classes can share one provisioner.
+apiVersion: storage.k8s.io/v1
+kind: StorageClass
+metadata:
+  name: {{ .Values.restoreStorageClass }}
+  labels:
+    app.kubernetes.io/name: restore-validation
+    app.kubernetes.io/component: dr-testing
+provisioner: nfs-provisioner
+reclaimPolicy: Delete
+volumeBindingMode: Immediate
+parameters:
+  archiveOnDelete: "false"
+  onDelete: delete

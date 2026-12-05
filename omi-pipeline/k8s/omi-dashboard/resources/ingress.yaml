@@ -1,0 +1,47 @@
+# The owner dashboard shares the omi hosts with the upload endpoint: every
+# path except omi-ingest's two Exact routes (/v2/chunks, /v2/heartbeat, in
+# argocd/omi/omi-ingest) lands here. nginx prefers Exact over Prefix, so
+# uploads never reach the dashboard. restrict-public-hostnames already pins
+# omi.example.com to this namespace.
+#
+# Gates: on the tunnel, a path-scoped Cloudflare Access application (GitHub +
+# MFA) covers the dashboard while the upload paths keep their service-token
+# application (owner step, docs/services/omi.md "Dashboard"); at home and on
+# the tailnet Pi-hole resolves the host straight to this ingress, where the
+# app's own passkey/TOTP login is the gate. TLS is the ingress default
+# wildcard certificate. omi.example.home gets a 308 from the app to the
+# example.com origin, the only one its passkeys are bound to.
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: omi-dashboard
+  namespace: omi
+  labels:
+    app.kubernetes.io/name: omi-dashboard
+    app.kubernetes.io/part-of: omi
+  annotations:
+    nginx.ingress.kubernetes.io/proxy-body-size: "64k"
+    nginx.ingress.kubernetes.io/limit-rpm: "600"
+spec:
+  ingressClassName: public
+  rules:
+    - host: omi.example.home
+      http:
+        paths:
+          - path: /
+            pathType: Prefix
+            backend:
+              service:
+                name: omi-dashboard
+                port:
+                  number: 8080
+    - host: omi.example.com
+      http:
+        paths:
+          - path: /
+            pathType: Prefix
+            backend:
+              service:
+                name: omi-dashboard
+                port:
+                  number: 8080

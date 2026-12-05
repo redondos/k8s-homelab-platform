@@ -1,0 +1,125 @@
+# GitHub Actions Runner Scale Set for homelab/homelab.
+#
+# This chart creates one AutoscalingRunnerSet CR; the controller in
+# arc-system materialises ephemeral runner pods on demand. Self-hosted
+# runner minutes are unmetered on every GitHub plan; resolves #305.
+#
+# Runner label used by workflows:
+#   runs-on: gha-runners-microk8s
+#
+# Security isolation (per issue #305):
+#   - GitHub App auth (rotatable, scoped) — credentials in github-app-secret
+#     (SopsSecret in ./secrets/github-app-secret.yaml).
+#   - Ephemeral mode: one job per pod, fresh pod each run, no persistent
+#     workspace between PRs.
+#   - Non-root containers (UID 1001), all capabilities dropped, no host
+#     mounts, no Docker socket. dind is NOT enabled — CI does not need
+#     in-container Docker for kubeconform/kyverno/helm template.
+#   - Calico GlobalNetworkPolicy in ./resources/global-network-policy.yaml
+#     blocks the kube API server and all in-cluster services; only GitHub +
+#     external HTTPS (helm chart pulls, tool downloads) is permitted.
+
+# Target repo for runner registration.
+githubConfigUrl: "https://github.com/example/homelab"
+
+# GitHub App credentials — the chart will read these keys from the named
+# Secret: github_app_id, github_app_installation_id, github_app_private_key.
+# The Secret is materialised by sops-secrets-operator from the SopsSecret
+# at ./secrets/github-app-secret.yaml.
+githubConfigSecret: github-app-secret
+
+# Runner label assigned to this scale set. Workflows must set:
+#   runs-on: gha-runners-microk8s
+runnerScaleSetName: "gha-runners-microk8s"
+
+# The controller runs in arc-system; the chart needs to know where to find
+# the ServiceAccount so it can be RoleBound into this namespace.
+# Name must match the SA the controller chart creates with release name
+# `actions-runner-controller`: {release}-gha-rs-controller.
+controllerServiceAccount:
+  namespace: arc-system
+  name: actions-runner-controller-gha-rs-controller
+
+# Scale bounds — start at 0 idle so we pay no CPU/memory when no jobs are
+# queued. The single-node cluster shares CPU and memory with media server/Ollama, so
+# cap at 2 (#2216; was 3). On 2026-11-26 three runners started in the same
+# second (512Mi requested, up to 2Gi each) on a node that was already
+# paging, and lease writes stalled
+# (docs/operations/incident-2026-11-26-runner-burst-lease-churn.md). A third
+# concurrent job queues for a minute or two instead.
+minRunners: 0
+maxRunners: 2
+
+# Runner pod template. Anything not overridden here uses the chart default,
+# which already does the right thing for ephemeral, non-privileged runners.
+#
+# We DO override the runner image to pin it explicitly: the chart ships a
+# default of `ghcr.io/actions/actions-runner:latest`, which both breaks
+# reproducibility and risks pulling an image that mismatches the controller
+# protocol after a runner-release bump.
+#
+# WARNING — this pin is NOT safe to leave alone. GitHub's Actions service
+# deprecates old runner versions on its own schedule, independent of the
+# chart. ARC registers every scale set with `DisableUpdate: true`
+# (autoscalingrunnerset_controller.go, createRunnerScaleSet), so a runner
+# that the service considers deprecated CANNOT self-update: it exits 7
+# (`Constants.Runner.ReturnCode.RunnerVersionDeprecated` in actions/runner).
+# ARC reads exit 7 as "outdated" and tears the whole scale set down, and
+# because `outdated` is re-derived from the persisted status phase it never
+# recovers on its own — CI wedges with every run stuck `queued`.
+# See docs/infrastructure/arc-self-hosted-runners.md.
+#
+# So: pin to a CURRENTLY SUPPORTED runner release, not merely to whatever
+# the chart's release notes mention. Bump this whenever runners start
+# exiting 7, and prefer staying within ~2 releases of latest.
+#   runner v2.338.2 (2026-10-27), latest at time of writing; chart 0.15.1
+#   (whose release notes pin v2.338.1)
+template:
+  spec:
+    securityContext:
+      runAsNonRoot: true
+      runAsUser: 1001
+      fsGroup: 1001
+      seccompProfile:
+        type: RuntimeDefault
+    # The node has `192.0.2.154 docker.example.home` in /etc/hosts,
+    # but CoreDNS does NOT consult the node's hosts file — it forwards
+    # `.local` upstream which returns NXDOMAIN (RFC 6762 reserves .local
+    # for mDNS). The runner image uses glibc and won't fall through to
+    # mDNS resolution either. The cleanest fix without touching cluster
+    # DNS for one specific use case (validate's check-image-tags-exist.py
+    # probing the in-house registry) is hostAliases on the runner pod
+    # itself — the kubelet writes these into the pod's /etc/hosts and
+    # libc's getaddrinfo consults it before falling through to DNS.
+    #
+    # If more `.example.home` hosts ever need to be reachable from
+    # validate, add them here. Long-term we should add a CoreDNS rewrite
+    # rule (or a coredns-custom ConfigMap if microk8s supports it) so
+    # every pod resolves the in-house registry uniformly, but that
+    # touches infrastructure DNS for one tool — explicit hostAliases is
+    # the smaller-blast-radius fix.
+    hostAliases:
+      - ip: "192.0.2.154"
+        hostnames:
+          - "docker.example.home"
+    containers:
+      - name: runner
+        image: ghcr.io/actions/actions-runner:2.338.2
+        command: ["/home/runner/run.sh"]
+        securityContext:
+          allowPrivilegeEscalation: false
+          readOnlyRootFilesystem: false  # runner writes _work, _diag, etc.
+          capabilities:
+            drop:
+              - ALL
+          seccompProfile:
+            type: RuntimeDefault
+        # Conservative limits — runners share the node with media server/Ollama.
+        # agent-pr-validation completes in ~2-4 min; 1 CPU is plenty.
+        resources:
+          requests:
+            cpu: 200m
+            memory: 512Mi
+          limits:
+            cpu: "1"
+            memory: 2Gi

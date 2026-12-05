@@ -1,0 +1,46 @@
+apiVersion: policies.kyverno.io/v1
+kind: ValidatingPolicy
+metadata:
+  name: audit-velero-backup-volume-policy
+  annotations:
+    policies.kyverno.io/title: Velero Backup without the volume resource policy
+    policies.kyverno.io/category: Backup
+    policies.kyverno.io/severity: medium
+    policies.kyverno.io/description: >-
+      An ad-hoc Velero Backup must set spec.resourcePolicy to the ConfigMap
+      velero-volume-policy, which skips emptyDir and other non-PVC volumes.
+      A bare `velero backup create` without --resource-policies-configmap
+      backs up every emptyDir through node-agent; that caused the
+      2026-11-26 control-plane lease churn (#2215). Use
+      scripts/velero-adhoc-backup.sh. Backups created by a Schedule
+      (label velero.io/schedule-name) are exempt: the Schedules set the
+      policy themselves. Audit + Warn for now (#2253); flip to Deny after
+      a clean week, with a fixture in .github/kyverno/violating/.
+spec:
+  validationActions: [Audit, Warn]
+  # Ignore, not Fail: with Kyverno down, an emergency backup must still go
+  # through.
+  failurePolicy: Ignore
+  # Admission only: Kyverno's controllers have no RBAC on backups.velero.io,
+  # so a background scan could not list them.
+  evaluation:
+    background:
+      enabled: false
+  matchConstraints:
+    resourceRules:
+      - apiGroups: ["velero.io"]
+        apiVersions: [v1]
+        operations: [CREATE]
+        resources: [backups]
+  matchConditions:
+    - name: not-from-a-schedule
+      expression: "object.metadata.?labels[?'velero.io/schedule-name'].orValue('') == ''"
+  validations:
+    - expression: >-
+        object.spec.?resourcePolicy.?kind.orValue('').lowerAscii() == 'configmap' &&
+        object.spec.?resourcePolicy.?name.orValue('') == 'velero-volume-policy'
+      message: >-
+        Velero Backup without spec.resourcePolicy velero-volume-policy backs
+        up every emptyDir (2026-11-26 lease churn, #2215). Use
+        scripts/velero-adhoc-backup.sh, or pass
+        --resource-policies-configmap velero-volume-policy (#2253).

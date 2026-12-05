@@ -1,0 +1,1034 @@
+name: Agent PR Validation
+
+# Gate every PR (especially agent-authored ones) before it can merge to main.
+# Required check name: "validate" — wire this up in branch protection.
+#
+# Deliberately NO paths: filter. Branch protection treats workflows that don't
+# run as "expected" — which is a bypass route for an agent-authored PR that
+# touches paths excluded by the filter (e.g. docs/, scripts/). Keeping the
+# workflow's paths unfiltered means every PR resolves to a definite pass/fail.
+# Per-step guards below short-circuit when there is no relevant change.
+#
+# After the first PR run, copy the literal check context string GitHub
+# publishes (often "Agent PR Validation / validate") into
+# scripts/setup-branch-protection.sh. The default branch-protection
+# configuration in that script uses bare "validate" — verify and update.
+
+on:
+  pull_request:
+    # `ready_for_review` is required so `gh pr ready` (used by
+    # scripts/safe-admin-merge.py and other batch helpers) re-runs validate
+    # against the now-undrafted PR. Without it, draft -> ready transitions
+    # leave the PR with whatever stale `validate` conclusion it had as a
+    # draft, which is a real merge-safety bug (PR #502 follow-up).
+    #
+    # `reopened` is also relied on by safe-admin-merge.py: for stale
+    # non-draft PRs whose current head SHA has no validate run, the
+    # helper does `gh pr close && gh pr reopen` to force a fresh run
+    # without needing workflow_dispatch (which would require the
+    # workflow body to defensively handle the no-pull_request-context
+    # case for every `${{ github.event.pull_request.* }}` reference).
+    #
+    # `labeled`/`unlabeled` exist for the "One Application per sync" step:
+    # adding or removing its override label (`rollout-batch-approved`) must
+    # produce a fresh run that sees the new label set. A manual "Re-run jobs"
+    # would replay the original event payload, labels included.
+    types: [opened, reopened, synchronize, ready_for_review, labeled, unlabeled]
+    branches: [main]
+
+permissions:
+  contents: read
+  pull-requests: read
+
+concurrency:
+  group: agent-pr-validation-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+jobs:
+  validate:
+    # Only an open PR can merge, so only an open PR is validated. Without this,
+    # `scripts/agent-claim.py release` (which removes `in-progress` seconds
+    # after a merge) fires `unlabeled` on the closed PR; base is then the new
+    # main, which already contains head, the gitleaks range is empty and every
+    # merged PR got a red validate (9 of 9 merges on 2026-12-02, e.g. #2283).
+    # A reopen fires `reopened` with state open, so nothing mergeable skips.
+    if: github.event.pull_request.state == 'open'
+    # Self-hosted runner scale set (issue #305). The pool has zero idle
+    # capacity; a fresh ephemeral pod is created per job and torn down on
+    # completion. If the cluster is down, flip this to `ubuntu-latest` and
+    # GitHub-hosted runners will resume billing minutes.
+    runs-on: gha-runners-microk8s
+    steps:
+      # Third-party actions are pinned by full commit SHA, not tag.
+      # GitHub tags are mutable — a compromised maintainer (or a stolen token)
+      # can re-point `v4` at a malicious commit, and our CI would silently
+      # pull it on the next run. The trailing `# v4` comment lets dependabot
+      # / renovate suggest upgrades without giving up the SHA pin.
+      # When updating, refresh BOTH the SHA and the comment.
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          fetch-depth: 0
+
+      # First step: scan for leaked credentials before any tool install or
+      # network call. Gitleaks is local-only (regex + entropy), no external
+      # API. We use the gitleaks CLI directly (not gitleaks-action) to avoid
+      # the action's keygen.sh license-check network call, which caused
+      # job-level failures (0 steps recorded) since 2026-05-14. The CLI
+      # binary has no license requirement and no external dependencies.
+      # Pin to a specific version; update the version tag when upgrading.
+      # Allowlist for sops-encrypted secrets lives in .gitleaks.toml.
+      - name: gitleaks
+        run: |
+          set -euo pipefail
+          GITLEAKS_VERSION=v8.30.1
+          mkdir -p "$HOME/.local/bin"
+          echo "$HOME/.local/bin" >> "$GITHUB_PATH"
+          curl -fsSL -o gitleaks.tar.gz \
+            "https://github.com/gitleaks/gitleaks/releases/download/${GITLEAKS_VERSION}/gitleaks_${GITLEAKS_VERSION#v}_linux_x64.tar.gz"
+          tar -xzf gitleaks.tar.gz gitleaks
+          install -m 0755 gitleaks "$HOME/.local/bin/gitleaks"
+          # Scan commits in this PR's range only.
+          base=${{ github.event.pull_request.base.sha }}
+          head=${{ github.event.pull_request.head.sha }}
+          commits=$(git rev-list --count "${base}..${head}")
+          echo "gitleaks commit range: $commits commit(s)"
+          if [ "$commits" -eq 0 ]; then
+            echo "::error::gitleaks commit range is empty"
+            exit 1
+          fi
+          "$HOME/.local/bin/gitleaks" detect \
+            --log-opts="${base}..${head}" \
+            --config=.gitleaks.toml \
+            --no-banner \
+            --exit-code=1
+
+      # The commit-range scan above never looks at what is already on main
+      # (#1998: four findings in docs/ predate it). Scan the whole committed
+      # tree at the PR head as well. Values are fully redacted and only the
+      # count is printed, so the job log can never carry a secret.
+      # KNOWN_TREE_FINDINGS is the count the owner is triaging; a PR that
+      # raises it fails, one that lowers it should lower the number too.
+      - name: gitleaks (committed tree)
+        env:
+          KNOWN_TREE_FINDINGS: "4"
+        run: |
+          set -euo pipefail
+          tree=$(mktemp -d)
+          report=$(mktemp)
+          git archive "${{ github.event.pull_request.head.sha }}" | tar -x -C "$tree"
+          "$HOME/.local/bin/gitleaks" dir "$tree" \
+            --config=.gitleaks.toml \
+            --no-banner \
+            --redact=100 \
+            --log-level=error \
+            --report-format=json \
+            --report-path="$report" \
+            --exit-code=0 >/dev/null
+          n=$(python3 -c 'import json,sys; print(len(json.load(open(sys.argv[1])) or []))' "$report")
+          rm -rf "$tree" "$report"
+          echo "gitleaks committed tree: $n finding(s), known: $KNOWN_TREE_FINDINGS"
+          if [ "$n" -gt "$KNOWN_TREE_FINDINGS" ]; then
+            echo "::error::the committed tree has more gitleaks findings than the known $KNOWN_TREE_FINDINGS (#1998). Run 'gitleaks dir . --redact' locally to find the new one."
+            exit 1
+          fi
+          if [ "$n" -gt 0 ]; then
+            echo "::warning::$n known gitleaks finding(s) in the committed tree await triage (#1998)"
+          fi
+
+      - name: Set up tools
+        # Self-hosted ARC runners run as non-root with NoNewPrivileges, so
+        # /usr/local/bin is read-only and `sudo` is a no-op. Install everything
+        # under $HOME/.local/bin and prepend it to PATH via $GITHUB_PATH.
+        run: |
+          set -euo pipefail
+          mkdir -p "$HOME/.local/bin"
+          echo "$HOME/.local/bin" >> "$GITHUB_PATH"
+          # yamllint — the runner image is Ubuntu 24.04, which enforces
+          # PEP 668 on the system Python. pip is not preinstalled, and
+          # sudo apt-get is unavailable (non-root + NoNewPrivileges). Bootstrap
+          # pip into the user site, then install yamllint with
+          # --break-system-packages (writes into ~/.local, not the system
+          # site-packages, so it does not actually touch the OS).
+          if ! command -v yamllint >/dev/null 2>&1; then
+            curl -fsSL https://bootstrap.pypa.io/get-pip.py -o /tmp/get-pip.py
+            python3 /tmp/get-pip.py --user --break-system-packages \
+              --quiet --no-warn-script-location
+            python3 -m pip install --user --break-system-packages \
+              --quiet yamllint
+          fi
+          # The pip user bin dir may differ from $HOME/.local/bin on some
+          # distros; query it and add it too.
+          PIP_USER_BIN=$(python3 -c 'import site, os; print(os.path.join(site.USER_BASE, "bin"))')
+          echo "$PIP_USER_BIN" >> "$GITHUB_PATH"
+          # yq (mikefarah, Go single binary)
+          curl -fsSL -o "$HOME/.local/bin/yq" \
+            https://github.com/mikefarah/yq/releases/latest/download/yq_linux_amd64
+          chmod +x "$HOME/.local/bin/yq"
+          # kubeconform — offline k8s manifest validation. Bundles OpenAPI
+          # schemas so we can validate without an API server. CRDs not in
+          # the default schema set are tolerated via -ignore-missing-schemas.
+          KUBECONFORM_VERSION=$(curl -fsSL https://api.github.com/repos/yannh/kubeconform/releases/latest | jq -r '.tag_name')
+          curl -fsSL -o kubeconform.tar.gz \
+            "https://github.com/yannh/kubeconform/releases/download/${KUBECONFORM_VERSION}/kubeconform-linux-amd64.tar.gz"
+          tar -xzf kubeconform.tar.gz
+          install -m 0755 kubeconform "$HOME/.local/bin/kubeconform"
+          # helm — its installer respects HELM_INSTALL_DIR.
+          export HELM_INSTALL_DIR="$HOME/.local/bin"
+          export USE_SUDO=false
+          curl -fsSL https://raw.githubusercontent.com/helm/helm/main/scripts/get-helm-3 | bash
+          # kyverno CLI — pinned to the in-cluster controller version
+          # (argocd/kyverno/kyverno/app.yaml → ghcr.io/kyverno/kyverno:v1.19.2)
+          # so policy tests run against the schema that actually admits.
+          # v1.13.5 (the pin until #2077) silently loads zero
+          # policies.kyverno.io policies: exit 0, empty report.
+          # Not /releases/latest: on 2026-10-19 upstream published
+          # v1.19.2-rc.2 as a non-prerelease with zero assets, `latest`
+          # resolved to it, and every validate run 404'd on the tarball.
+          # Asset names include the version tag (kyverno-cli_vX.Y.Z_linux_x86_64.tar.gz).
+          KYVERNO_VERSION=v1.19.2
+          curl -fsSL -o kyverno.tar.gz \
+            "https://github.com/kyverno/kyverno/releases/download/${KYVERNO_VERSION}/kyverno-cli_${KYVERNO_VERSION}_linux_x86_64.tar.gz"
+          tar -xzf kyverno.tar.gz
+          install -m 0755 kyverno "$HOME/.local/bin/kyverno"
+          # Exercise installed binaries, including tools used only inside
+          # conditionals where a missing command would otherwise look like no match.
+          export PATH="$HOME/.local/bin:$PIP_USER_BIN:$PATH"
+          for tool in yamllint yq kubeconform helm kyverno jq grep find sort xargs; do
+            command -v "$tool"
+          done
+          yamllint --version
+          yq --version
+          kubeconform -v
+          helm version --short
+          kyverno version
+          jq --version
+
+      - name: Validate workflow regression tests
+        run: |
+          set -euo pipefail
+          python3 scripts/tests/test-validation-workflow.py -v
+
+      - name: Detect changed files
+        id: changes
+        # NUL-delimited so filenames with spaces/newlines don't word-split.
+        run: |
+          set -euo pipefail
+          base=${{ github.event.pull_request.base.sha }}
+          head=${{ github.event.pull_request.head.sha }}
+          git diff --name-only --diff-filter=d -z "$base" "$head" \
+            > /tmp/all-changed.nul
+          # Keep NUL delimiters throughout; no-match is legitimate, read or
+          # write failures are not.
+          : > /tmp/yaml-changed.nul
+          changed=0
+          yaml=0
+          while IFS= read -r -d '' f; do
+            changed=$((changed + 1))
+            case "$f" in
+              *.yaml|*.yml)
+                printf '%s\0' "$f" >> /tmp/yaml-changed.nul
+                yaml=$((yaml + 1))
+                ;;
+            esac
+          done < /tmp/all-changed.nul
+          echo "detected $changed changed file(s), $yaml YAML file(s)"
+          if [ -s /tmp/yaml-changed.nul ]; then
+            echo "yaml_present=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "yaml_present=false" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Reject plaintext Secret manifests
+        # Defense-in-depth: any `kind: Secret` (NOT `SopsSecret`) is a plaintext
+        # credential leak. Every secret in this repo must be SopsSecret, which
+        # decrypts in-cluster via sops-secrets-operator.
+        # See docs/operations/sops-secrets-management.md.
+        if: steps.changes.outputs.yaml_present == 'true'
+        run: |
+          set -euo pipefail
+          status=0
+          checked=0
+          while IFS= read -r -d '' f; do
+            [ -f "$f" ] || continue
+            checked=$((checked + 1))
+            if grep -E '^kind:[[:space:]]+Secret[[:space:]]*$' "$f" >/dev/null; then
+              echo "::error file=$f::plaintext kind: Secret manifests are forbidden — use SopsSecret"
+              status=1
+            else
+              rc=$?
+              if [ "$rc" -ne 1 ]; then exit "$rc"; fi
+            fi
+          done < /tmp/yaml-changed.nul
+          echo "checked $checked existing YAML file(s) for plaintext Secrets"
+          exit $status
+
+      - name: yamllint (syntax + style)
+        if: steps.changes.outputs.yaml_present == 'true'
+        run: |
+          set -euo pipefail
+          # Helm templates contain Go template directives ({{- ... }}) that are
+          # not valid YAML — exclude them from yamllint. Only lint plain YAML
+          # (values files, resources, app.yaml, etc.).
+          : > /tmp/yaml-lint-targets.nul
+          while IFS= read -r -d '' f; do
+            case "$f" in
+              */templates/*) continue ;;
+            esac
+            printf '%s\0' "$f" >> /tmp/yaml-lint-targets.nul
+          done < /tmp/yaml-changed.nul
+          if [ ! -s /tmp/yaml-lint-targets.nul ]; then
+            echo "no non-template YAML files to lint"
+            exit 0
+          fi
+          # Filter to files that exist in the checked-out tree. The checkout
+          # is the PR merge commit — files added on the PR branch but deleted
+          # on main may appear in the diff but not in the working directory.
+          : > /tmp/yaml-lint-existing.nul
+          while IFS= read -r -d '' f; do
+            [ -f "$f" ] && printf '%s\0' "$f" >> /tmp/yaml-lint-existing.nul
+          done < /tmp/yaml-lint-targets.nul
+          if [ ! -s /tmp/yaml-lint-existing.nul ]; then
+            echo "no existing non-template YAML files to lint"
+            exit 0
+          fi
+          xargs -0 -a /tmp/yaml-lint-existing.nul yamllint \
+            -d '{extends: relaxed, rules: {line-length: disable, document-start: disable}}'
+          echo "yamllint checked $(tr -cd '\0' < /tmp/yaml-lint-existing.nul | wc -c) file(s)"
+
+      - name: yamllint (tree-wide hygiene — trailing whitespace)
+        # The previous step only lints files CHANGED by the PR. That misses a
+        # latent failure mode: a stale-base PR's merge ref includes commits
+        # that landed on main since the PR was opened, and if any of those
+        # commits introduced a yamllint regression (typically via --admin
+        # bypass of validate, e.g. a manual non-PR push), the merge-ref lint
+        # will flag those files even though they were not touched by the PR.
+        # The classic fingerprint is "PR X fails yamllint on a file PR X did
+        # not modify."
+        #
+        # We address this by running a tree-wide check for trailing whitespace
+        # on every PR. It is cheap (~1s on ~1k YAML files), it cannot
+        # legitimately fail (trailing whitespace is never intentional), and
+        # if it does fail we want to know on every PR — not just the next PR
+        # that happens to touch a file in the affected directory.
+        #
+        # Limited to trailing-spaces specifically. Adding more rules here is
+        # OK but each rule should pass the same bar: cheap, never legitimately
+        # tripped, and important enough to gate every PR on. The PR-scoped
+        # step above is still where the full relaxed ruleset runs.
+        run: |
+          set -euo pipefail
+          # Exclude Helm template files (Go template syntax is not YAML) and
+          # .github (workflows have their own check).
+          find argocd -type f \( -name '*.yaml' -o -name '*.yml' \) \
+            ! -path '*/templates/*' \
+            -print0 \
+            > /tmp/yaml-tree-targets.nul
+          if [ ! -s /tmp/yaml-tree-targets.nul ]; then
+            echo "::error::no non-template YAML files found under argocd/"
+            exit 1
+          fi
+          echo "tree-wide yamllint: $(tr -cd '\0' < /tmp/yaml-tree-targets.nul | wc -c) file(s)"
+          xargs -0 -a /tmp/yaml-tree-targets.nul yamllint \
+            -d '{rules: {trailing-spaces: enable}}'
+
+      - name: Validate app.yaml schema
+        # Each app.yaml MUST have: name, namespace, helmRepo, chart, version, valuesPath.
+        # The ApplicationSet matrix generator silently skips malformed entries —
+        # we want loud failure here.
+        #
+        # The `helmRepo` value is also checked against an inline allowlist of
+        # trusted Helm chart hosts. Without this, an agent-authored PR could
+        # introduce a brand-new app.yaml pointing at a chart host the
+        # maintainer has never seen, and ArgoCD would happily pull and render
+        # it. The allowlist itself lives here in CI (not in a runtime resource)
+        # so a single PR cannot both add a new repo entry AND use it — adding
+        # a new chart host requires editing this workflow, which is gated by
+        # CODEOWNERS on `.github/`.
+        #
+        # When adding a legitimate new chart host, append the bare hostname
+        # (or scheme+host for OCI/non-https) to the list below.
+        if: steps.changes.outputs.yaml_present == 'true'
+        run: |
+          set -euo pipefail
+          status=0
+          checked=0
+          # Allowlist of trusted Helm chart hosts. Compared as prefix match
+          # against the `helmRepo` field after stripping any trailing slash.
+          # Compiled from the existing `argocd/*/*/app.yaml` set on
+          # 2026-05-07. Keep alphabetised within each scheme group.
+          ALLOWED_HELM_REPOS=(
+            # OCI / container registries
+            "8gears.container-registry.com/library"
+            "ghcr.io/actions/actions-runner-controller-charts"
+            "ghcr.io/block/buzz/charts"
+            "ghcr.io/homarr-labs/charts"
+            "ghcr.io/k8snetworkplumbingwg"
+            "ghcr.io/paperclipinc/charts"
+            "oci.trueforge.org/truecharts"
+            "registry-1.docker.io/bitnamicharts"
+            "registry-1.docker.io/envoyproxy"
+            # HTTPS chart repositories
+            "https://argoproj.github.io/argo-helm"
+            "https://bdclark.github.io/helm-charts"
+            "https://bentoml.github.io/helm-charts"
+            "https://bjw-s-labs.github.io/helm-charts"
+            "https://blakeblackshear.github.io/blakeshome-charts"
+            "https://bugfest.github.io/tor-controller"
+            "https://charts.bitnami.com/bitnami"
+            "https://charts.jetstack.io"
+            "https://charts.hiro.so/hirosystems"
+            "https://charts.min.io"
+            "https://cloudnative-pg.github.io/charts"
+            "https://community-charts.github.io/helm-charts"
+            "https://cosmicrocks.github.io/helm-charts"
+            "https://ethpandaops.github.io/ethereum-helm-charts"
+            "https://grafana.github.io/helm-charts"
+            "https://helm.openwebui.com"
+            "https://immich-app.github.io/immich-charts"
+            "https://isindir.github.io/sops-secrets-operator"
+            "https://k8s-at-home.com/charts"
+            "https://k8s-home-lab.github.io/helm-charts"
+            "https://kubernetes.github.io/ingress-nginx"
+            "https://kubernetes-sigs.github.io/metrics-server"
+            "https://kubernetes-sigs.github.io/nfs-subdir-external-provisioner"
+            "https://kyverno.github.io/kyverno"
+            "https://langfuse.github.io/langfuse-k8s"
+            "https://metallb.github.io/metallb"
+            "https://mojo2600.github.io/pihole-kubernetes"
+            "https://nvidia.github.io/dcgm-exporter/helm-charts"
+            "https://openebs.github.io/lvm-localpv"
+            "https://prometheus-community.github.io/helm-charts"
+            "https://promhippie.github.io/charts"
+            "https://raw.githubusercontent.com/plexinc/pms-docker/gh-pages"
+            "https://vmware-tanzu.github.io/helm-charts"
+          )
+          is_allowed_repo() {
+            local repo="${1%/}"
+            local allowed
+            for allowed in "${ALLOWED_HELM_REPOS[@]}"; do
+              # Strict prefix match. Trailing slash on the candidate is
+              # already stripped above. Match must also be a "boundary" —
+              # either equal, or followed by `/` — to prevent
+              # `evil-grafana.github.io` from passing because it shares a
+              # prefix with `grafana.github.io`.
+              if [ "$repo" = "$allowed" ] || [ "${repo#${allowed}/}" != "$repo" ]; then
+                return 0
+              fi
+            done
+            return 1
+          }
+          while IFS= read -r -d '' f; do
+            case "$f" in
+              argocd/*/*/app.yaml) ;;
+              *) continue ;;
+            esac
+            # Skip files that no longer exist in the checked-out tree. This
+            # can happen on stale-base PRs whose merge ref includes deletions
+            # from main (e.g. an app whose directory was removed by a later
+            # PR still appears in this PR's `yaml-changed.nul` because git
+            # diff lists deleted paths). The kubeconform and helm-template
+            # steps already handle this; matching them here keeps the
+            # behavior consistent across steps.
+            [ -f "$f" ] || continue
+            checked=$((checked + 1))
+            # Apps can use either a remote Helm chart (helmRepo+chart+version)
+            # or a local chart directory (chartPath). Both need name, namespace,
+            # and valuesPath.
+            cp=$(yq '.chartPath // ""' "$f")
+            if [ -n "$cp" ] && [ "$cp" != "null" ]; then
+              required_keys=(name namespace chartPath valuesPath)
+              if [ ! -d "$cp" ]; then
+                echo "::error file=$f::chartPath does not exist: $cp"
+                status=1
+              fi
+            else
+              required_keys=(name namespace helmRepo chart version valuesPath)
+            fi
+            for k in "${required_keys[@]}"; do
+              v=$(yq ".$k // \"\"" "$f")
+              if [ -z "$v" ] || [ "$v" = "null" ]; then
+                echo "::error file=$f::missing required field: $k"
+                status=1
+              fi
+            done
+            vp=$(yq '.valuesPath' "$f")
+            if [ -n "$vp" ] && [ "$vp" != "null" ] && [ ! -f "$vp" ]; then
+              echo "::error file=$f::valuesPath does not exist: $vp"
+              status=1
+            fi
+            repo=$(yq '.helmRepo' "$f")
+            if [ -n "$repo" ] && [ "$repo" != "null" ]; then
+              if ! is_allowed_repo "$repo"; then
+                echo "::error file=$f::helmRepo '$repo' is not in the trusted allowlist. To add a new chart host, update ALLOWED_HELM_REPOS in .github/workflows/agent-pr-validation.yml (CODEOWNERS-gated)."
+                status=1
+              fi
+            fi
+          done < /tmp/yaml-changed.nul
+          echo "validated $checked existing app.yaml file(s)"
+          exit $status
+
+      - name: kubeconform validate raw manifests
+        # Offline schema validation of resources/*.yaml and argocd/*/*/{resources,secrets}/*.yaml.
+        # -ignore-missing-schemas tolerates CRDs not in kubeconform's default
+        # schema set (SopsSecret, ArgoCD Application, etc.). For those kinds
+        # we still get structural validation (apiVersion/kind/metadata).
+        # CRD kinds are also checked against the datree CRDs-catalog, pinned
+        # to one commit so an upstream schema change cannot start failing
+        # PRs on its own. Without it, every HTTPRoute, Envoy Gateway policy,
+        # Calico, CNPG, Kyverno and Prometheus-operator resource was skipped,
+        # so a misspelled field passed CI and only failed at ArgoCD sync
+        # (#1281). nvidia.com/v1 ClusterPolicy is skipped because the
+        # catalog's own schema for it does not load ("problem validating
+        # schema"). Kyverno's policies.kyverno.io ValidatingPolicy and
+        # MutatingPolicy are not in the catalog either; their schemas are
+        # generated into .github/kubeconform-schemas/ like OpenClawInstance's
+        # below (#2077).
+        # Calico: the catalog only carries the projectcalico.org/v3 schemas,
+        # never the crd.projectcalico.org/v1 form every policy here uses, so
+        # those were skipped too, and once a zero-valid file became fatal
+        # every Calico-only PR failed (#1968). The v3 schemas validate the v1
+        # objects (all 52 policy files pass; a misspelled field fails). They
+        # are added only for files that declare crd.projectcalico.org/v1, so
+        # a same-named kind from another group (metallb BGPPeer) cannot be
+        # checked against Calico's schema.
+        # CRDs the catalog does not carry at all (openclaw.rocks
+        # OpenClawInstance) get schemas generated from the live CRD by
+        # scripts/crd-to-kubeconform-schema.py into .github/kubeconform-schemas/.
+        # Without one, every OpenClawInstance-only PR validated zero resources
+        # and failed (#1311, #1992). Regenerate after an operator upgrade.
+        if: steps.changes.outputs.yaml_present == 'true'
+        run: |
+          set -euo pipefail
+          KC_SCHEMAS=(-schema-location default
+            -schema-location 'https://raw.githubusercontent.com/datreeio/CRDs-catalog/c86448cbf1a840ca62d119259864863897c8748a/{{.Group}}/{{.ResourceKind}}_{{.ResourceAPIVersion}}.json'
+            -schema-location '.github/kubeconform-schemas/{{.Group}}/{{.ResourceKind}}_{{.ResourceAPIVersion}}.json'
+            -skip nvidia.com/v1/ClusterPolicy)
+          CALICO_V3_SCHEMA='https://raw.githubusercontent.com/datreeio/CRDs-catalog/c86448cbf1a840ca62d119259864863897c8748a/projectcalico.org/{{.ResourceKind}}_v3.json'
+          status=0
+          checked=0
+          while IFS= read -r -d '' f; do
+            [ -f "$f" ] || continue
+            case "$f" in
+              # Kyverno CLI test suites. Not deployable manifests: a suite is
+              # a `kind: Test` descriptor plus synthetic fixtures that may
+              # deliberately be schema- or policy-invalid. The "Kyverno policy
+              # tests" step owns them. This arm must come FIRST, because
+              # `case` globs are not path-aware — `*` matches `/`, so
+              # `argocd/*/*/resources/*.yaml` also matches
+              # `.../resources/<policy>.tests/resource.yaml`.
+              *.tests/*) continue ;;
+              # Existing documented exception: the catalog's NVIDIA schema
+              # does not load. Keep this skip explicit rather than pretending
+              # kubeconform validated the file.
+              argocd/gpu-operator-resources/device-plugin/resources/clusterpolicy-time-slicing.yaml)
+                echo "skip (NVIDIA schema does not load): $f"
+                continue
+                ;;
+              argocd/*/*/resources/*.yaml|argocd/*/*/secrets/*.yaml|resources/*.yaml|resources/**/*.yaml)
+                if grep -q '^kind:[[:space:]]*SopsSecret' "$f"; then
+                  echo "skip (SopsSecret): $f"
+                  continue
+                fi
+                checked=$((checked + 1))
+                file_schemas=("${KC_SCHEMAS[@]}")
+                if grep -q '^apiVersion:[[:space:]]*crd\.projectcalico\.org/v1' "$f"; then
+                  file_schemas+=(-schema-location "$CALICO_V3_SCHEMA")
+                fi
+                if ! kubeconform -strict -ignore-missing-schemas "${file_schemas[@]}" \
+                    -summary -output json "$f" | tee /tmp/kubeconform-raw.json; then
+                  echo "::error file=$f::kubeconform validation failed"
+                  status=1
+                fi
+                if ! jq -e '.summary.valid > 0' /tmp/kubeconform-raw.json >/dev/null; then
+                  echo "::error file=$f::kubeconform validated zero resources (empty or all schemas skipped)"
+                  status=1
+                fi
+                ;;
+            esac
+          done < /tmp/yaml-changed.nul
+          echo "kubeconform checked $checked raw manifest file(s); zero means no eligible changed manifests"
+          exit $status
+
+      - name: Helm template + validate (changed apps)
+        # For every app.yaml whose values changed, render the chart with those
+        # values and validate the rendered manifests with kubeconform.
+        # Server-side dry-run on a self-hosted runner is the Phase 1 hardening
+        # item — that catches admission-webhook rejections kubeconform cannot.
+        #
+        # Warnings policy (decided in feat/agent-loop-ci-hardening, refs #79):
+        #   - `helm template` stderr is *captured* but not used as a fail
+        #     signal. Helm prints harmless deprecation notices ("found
+        #     symbolic link") to stderr that would otherwise wedge every PR.
+        #     We only fail on non-zero exit.
+        #   - kubeconform output IS now a hard fail. CRD false positives are
+        #     already filtered by `-ignore-missing-schemas`; what's left is
+        #     real schema drift (missing apiVersion, wrong kind, malformed
+        #     spec). Previously this only emitted a `::warning` and the step
+        #     still succeeded, which let bad renders merge silently.
+        #
+        # `--kube-version` is pinned to the cluster's version. Without it
+        # helm assumes its own compiled-in default (v1.37 for the runner's
+        # helm), and charts with a `kubeVersion` constraint refuse to render:
+        # velero 11.x declares `>= 1.34.0 < 1.36.0`, so every PR touching
+        # velero values failed here (2026-10-20, #1164) while the cluster is
+        # 1.35.5. Bump KUBE_VERSION with the microk8s upgrade
+        # (docs/operations/microk8s-upgrade.md).
+        env:
+          KUBE_VERSION: "1.35.5"
+        if: steps.changes.outputs.yaml_present == 'true'
+        run: |
+          set -euo pipefail
+          # Same CRD schema sources as the raw-manifest step (see its comment).
+          KC_SCHEMAS=(-schema-location default
+            -schema-location 'https://raw.githubusercontent.com/datreeio/CRDs-catalog/c86448cbf1a840ca62d119259864863897c8748a/{{.Group}}/{{.ResourceKind}}_{{.ResourceAPIVersion}}.json'
+            -skip nvidia.com/v1/ClusterPolicy)
+          status=0
+          # Find affected app dirs where chart-related files changed (app.yaml
+          # or values/*). Exclude resources/ and secrets/ — those are standalone
+          # manifests validated by the kubeconform step, not part of the Helm
+          # chart, so they should not trigger helm template.
+          : > /tmp/helm-dirs.nul
+          while IFS= read -r -d '' f; do
+            case "$f" in
+              */resources/*|*/secrets/*) continue ;;
+              argocd/*/*/*)
+                rest=${f#argocd/}
+                ns=${rest%%/*}
+                rest=${rest#*/}
+                printf '%s\0' "argocd/$ns/${rest%%/*}" >> /tmp/helm-dirs.nul
+                ;;
+            esac
+          done < /tmp/yaml-changed.nul
+          sort -zu /tmp/helm-dirs.nul > /tmp/helm-unique-dirs.nul
+          checked=0
+          while IFS= read -r -d '' d; do
+            app="$d/app.yaml"
+            [ -f "$app" ] || continue
+            checked=$((checked + 1))
+            name=$(yq '.name' "$app")
+            chart=$(yq '.chart // ""' "$app")
+            repo=$(yq '.helmRepo // ""' "$app")
+            version=$(yq '.version // ""' "$app")
+            values=$(yq '.valuesPath' "$app")
+            ns=$(yq '.namespace' "$app")
+            chart_path=$(yq '.chartPath // ""' "$app")
+            echo "::group::helm template $name"
+            # Three chart source paths:
+            #   1. Local chart directory (chartPath) — vendored in the repo
+            #   2. HTTPS Helm repo — classic `helm repo add` + `helm repo update`
+            #   3. OCI registry — `oci://$repo/$chart` passed directly
+            if [ -n "$chart_path" ] && [ "$chart_path" != "null" ]; then
+              chart_ref="$chart_path"
+              version_flag=()
+            elif [[ "$repo" =~ ^https?:// ]]; then
+              helm repo add "tmp-$name" "$repo" >/dev/null
+              helm repo update >/dev/null
+              chart_ref="tmp-$name/$chart"
+              version_flag=(--version "$version")
+            else
+              chart_ref="oci://$repo/$chart"
+              version_flag=(--version "$version")
+            fi
+            if ! helm template "$name" "$chart_ref" \
+                "${version_flag[@]}" \
+                --kube-version "$KUBE_VERSION" \
+                --namespace "$ns" \
+                -f "$values" \
+                > /tmp/rendered.yaml 2>/tmp/render.err; then
+              echo "::error file=$app::helm template failed"
+              cat /tmp/render.err
+              status=1
+              echo "::endgroup::"
+              continue
+            fi
+            if ! kubeconform -strict -ignore-missing-schemas "${KC_SCHEMAS[@]}" \
+                -summary -output json /tmp/rendered.yaml 2>/tmp/kube.err \
+                | tee /tmp/kubeconform-rendered.json; then
+              echo "::error file=$app::kubeconform validation failed on rendered manifest"
+              cat /tmp/kube.err
+              status=1
+            fi
+            if ! jq -e '.summary.valid > 0' /tmp/kubeconform-rendered.json >/dev/null; then
+              echo "::error file=$app::rendered chart validated zero resources (empty or all schemas skipped)"
+              status=1
+            fi
+            # Config-only/operator charts can legitimately produce no Pods.
+            # Count all rendered objects as well as workload producers.
+            objects=$(yq ea '[select(.kind != null)] | length' /tmp/rendered.yaml)
+            workloads=$(yq ea '[select(.kind == "Deployment" or .kind == "StatefulSet" or .kind == "DaemonSet" or .kind == "Job" or .kind == "CronJob" or .kind == "Pod")] | length' /tmp/rendered.yaml)
+            echo "rendered $objects object(s), $workloads workload producer(s)"
+            echo "::endgroup::"
+          done < /tmp/helm-unique-dirs.nul
+          echo "rendered and checked $checked chart(s); zero means no existing affected apps"
+          exit $status
+
+      - name: argocd-cm keys land in argocd-cm
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        run: |
+          set -euo pipefail
+          # Deletions are not filtered out here: this guard only decides whether to run the
+          # checker, and deleting an input (e.g. a values file) must trigger it.
+          git diff --name-only -z "$BASE_SHA" "$HEAD_SHA" \
+            -- argocd/argocd/argocd/ \
+            > /tmp/argocd-changed.nul
+          while IFS= read -r -d '' f; do
+            case "$f" in
+              argocd/argocd/argocd/*)
+                if ! python3 -c 'import yaml' 2>/dev/null; then
+                  python3 -m pip install --user --break-system-packages --quiet PyYAML
+                fi
+                python3 scripts/check-argocd-cm-keys.py
+                exit 0
+                ;;
+            esac
+          done < /tmp/argocd-changed.nul
+          echo "no ArgoCD chart changes -- skipping ConfigMap key verification"
+
+      - name: Validate Home Assistant service action data
+        # HA's normal config check accepts data that only the runtime service
+        # schema rejects (#1868). ARC has no Docker socket, so use the exact
+        # deployed HA core release in an isolated Python environment.
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        run: |
+          set -euo pipefail
+          if git diff --quiet "$BASE_SHA" "$HEAD_SHA" -- argocd/home-assistant/; then
+            echo "no Home Assistant changes -- skipping service data validation"
+            exit 0
+          fi
+          python3 -m pip install --user --break-system-packages --quiet uv==0.13.5
+          python3 scripts/check-home-assistant-services.py
+          version=$(yq '.image.tag' argocd/home-assistant/home-assistant/values/microk8s.yaml)
+          uv run --no-project --python 3.14.7 --with "homeassistant==$version" \
+            python scripts/test-check-home-assistant-services.py
+
+      - name: Verify image tags exist in audited registries
+        # Defense against the failure mode from PR #496: an image tag bump
+        # whose corresponding image was never built and pushed to the
+        # internal registry (docker.example.home). Helm template and
+        # kubeconform happily validate the manifest; ArgoCD syncs it; the
+        # pod then sits in ImagePullBackOff because the registry returns
+        # 404 on /v2/<repo>/manifests/<tag>.
+        #
+        # This step extracts every `image:` reference (raw or split
+        # repository+tag) pointing at the audited registry, and HEADs
+        # each against the registry's manifest API. Any 404 fails the PR
+        # with a file:line annotation pointing at the bad ref.
+        #
+        # Network path (single-node cluster, MetalLB L2):
+        # The audited registry is fronted by the in-cluster ingress at
+        # https://docker.example.home (LB IP 192.0.2.154). ARC
+        # runners cannot reach that LB IP from inside the cluster: pod ->
+        # same-node MetalLB ExternalIP is the classic Kubernetes hairpin
+        # case (the speaker only ARP-responds for it, and the IP isn't
+        # bound to any local interface) so the SYN is silently dropped.
+        # Instead we point the preflight at the in-cluster docker-registry
+        # Service (tools/docker-registry:5000) via REGISTRY_AUDIT_URLS.
+        # The audit list still names `docker.example.home` -- that's
+        # what manifests reference -- only the probe URL changes. The
+        # corresponding Calico GNP allow lives in
+        # argocd/arc-runners/gha-runner-scale-set/resources/global-network-policy.yaml
+        # (policy `arc-runners-allow-registry`, selector-bound to the
+        # tools/docker-registry pod on :5000).
+        #
+        # Only the YAML files changed in this PR are scanned, so
+        # preexisting registry tech debt (e.g. images present in
+        # containerd's node cache but absent from the registry's
+        # manifest list) does not block unrelated PRs.
+        if: steps.changes.outputs.yaml_present == 'true'
+        env:
+          # Map the public registry hostname to its in-cluster Service URL.
+          # See the comment block above for why this is required.
+          REGISTRY_AUDIT_URLS: docker.example.home=http://docker-registry.tools.svc:5000
+        run: |
+          set -euo pipefail
+          # Convert the NUL-delimited changed-files list into argv for
+          # the script. xargs -0 -r is portable here; the script accepts
+          # files OR directories as positional args.
+          if [ ! -s /tmp/yaml-changed.nul ]; then
+            echo "no YAML changes -- skipping registry verification"
+            exit 0
+          fi
+          # PyYAML is needed by the script. Install with the same
+          # --break-system-packages incantation used for yamllint above.
+          if ! python3 -c 'import yaml' 2>/dev/null; then
+            python3 -m pip install --user --break-system-packages \
+              --quiet PyYAML
+          fi
+          xargs -0 -a /tmp/yaml-changed.nul \
+            python3 scripts/check-image-tags-exist.py --strict --quiet
+
+      - name: Verify database volumes use a Retain StorageClass
+        # A CNPG Cluster on a Delete-policy StorageClass loses its data the
+        # moment its PVC is removed - by an ArgoCD prune, or by the operator
+        # replacing an instance. That is exactly how the media/psql databases
+        # were destroyed on 2026-08-17
+        # (docs/operations/incident-2026-08-17-media-psql-pruned.md).
+        #
+        # Checks the git half of the invariant. The live PV objects are not
+        # visible from CI; see the script's docstring for the runtime check.
+        run: |
+          set -euo pipefail
+          if ! python3 -c 'import yaml' 2>/dev/null; then
+            python3 -m pip install --user --break-system-packages \
+              --quiet PyYAML
+          fi
+          python3 scripts/check-database-volumes-retain.py
+
+      - name: Verify insecure flags carry a justification
+        # Issue #204 required that no enabled insecure/TLS-skip flag exist
+        # without an inline justification comment. That criterion was declared,
+        # the issue was closed, and nothing enforced it — so the tree drifted
+        # straight back to bare `allowInsecureAuth: true` on six OpenClaw
+        # instances, and a `skipTlsVerify` that the issue's own grep pattern
+        # could not even match. This step is the enforcing layer.
+        #
+        # Deliberately NOT gated on yaml_present: the invariant is tree-wide, so
+        # a PR that changes no YAML should still fail if main has drifted. Same
+        # reasoning as the tree-wide trailing-whitespace step above.
+        #
+        # A pass means every flag is accounted for, not that every flag should
+        # exist. Deleting the flag is always preferable to justifying it.
+        run: |
+          set -euo pipefail
+          python3 scripts/check-insecure-flags-justified.py
+
+      - name: Verify ingress rewrite targets contain no question marks
+        # CVE-2026-42945 needs a rewrite replacement containing '?'.
+        # Textual scan includes values files and Helm templates; snippets are
+        # disabled controller-side. Keep the changed-file guard inside the step.
+        run: |
+          set -euo pipefail
+          if [ ! -s /tmp/yaml-changed.nul ]; then
+            echo "no YAML changes -- skipping ingress rewrite target verification"
+            exit 0
+          fi
+          xargs -0 -a /tmp/yaml-changed.nul \
+            python3 scripts/check-ingress-rewrite-target.py
+
+      - name: Verify read-only staged files are unlinked before they are written
+        # An init container that writes a file and chmods it 0444/0555 into an
+        # emptyDir cannot overwrite its own output when kubelet re-runs the init
+        # sequence in a surviving sandbox — the pod wedges in
+        # Init:CrashLoopBackOff and cannot recover without `kubectl delete pod`.
+        # Three outages: hermes install-buzz 2026-08-14 (~14 min), tirith-local
+        # 2026-08-25 (19.5 min), ca-bundle 2026-08-27 (11h50m, every hermes cron
+        # job dead behind it).
+        #
+        # The 2026-08-25 fix audited the tree by hand and declared one armed
+        # site, using "medium: Memory" as the exclusion — the wrong layer, and
+        # ca-bundle went down two days later. This step is the enforcing layer.
+        #
+        # Tree-wide on purpose (like the insecure-flags step): a PR that touches
+        # no YAML must still fail if main has drifted back.
+        run: |
+          set -euo pipefail
+          python3 scripts/check-emptydir-readonly-staging.py
+
+      - name: One Application per sync (pod-template changes)
+        # On this single node a pod rollout is a control-plane event, and N
+        # rollouts in one sync are N k8s-dqlite write bursts at once: #1164
+        # rolled 14 Applications on 2026-10-20 (node NotReady, every
+        # leader-election controller exited), and #1225 rolled four the next
+        # day (4 h 25 min frozen control plane). CLAUDE.md → "Roll out
+        # gradually — one Application per sync" had no enforcement (#1229).
+        #
+        # The script maps every changed file to the ArgoCD Application(s)
+        # that read it — from the ApplicationSets' own rules plus the
+        # hand-written `kind: Application` manifests — and fails when pod-
+        # template inputs change in more than one. Values files always count
+        # (a values change cannot be proven inert statically), except
+        # kube-prometheus-stack's alert-rule keys.
+        #
+        # Override: the `rollout-batch-approved` label turns the failure into
+        # a warning. It is for inseparable batches (a shared chart such as
+        # hermes-agent-chart → hermes-agent + reader-agent, or _shared/library);
+        # every Application auto-syncs, so such a merge rolls all of them at
+        # once — merge in a quiet window and watch the CLAUDE.md step-2
+        # health checks. The label is passed through env, never interpolated
+        # into the script body.
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          PR_LABELS: ${{ join(github.event.pull_request.labels.*.name, ',') }}
+        run: |
+          set -euo pipefail
+          if ! python3 -c 'import yaml' 2>/dev/null; then
+            python3 -m pip install --user --break-system-packages \
+              --quiet PyYAML
+          fi
+          python3 scripts/check-one-app-per-sync.py \
+            --base "$BASE_SHA" --head "$HEAD_SHA" --labels "$PR_LABELS"
+
+      - name: Kyverno policy check (fail-on-violation)
+        # The CI gate fails on Enforce-mode policy violations against the
+        # changed files. Audit-mode policies are advisory: violations are
+        # reported but do not block the PR.
+        #
+        # The verdict comes from the report, not the exit code
+        # (scripts/kyverno-apply-verdict.py): with the CEL policy types
+        # kyverno 1.19 exits 1 on every violation and, under --audit-warn,
+        # reports Deny and Audit violations alike as `warn` (#2077). A
+        # violation of a ValidatingPolicy whose validationActions include
+        # Deny fails the step, an Audit-only one is printed as a warning, an
+        # `error` row fails it. Promoting a policy to Deny makes it
+        # hard-fail here without any CI change. Exit codes other than 0/1
+        # are crashes and fail the step.
+        #
+        # Policies are passed as explicit FILE arguments, never as the
+        # directory. `kyverno apply <dir>` recurses into `*.tests/`; the
+        # `kind: Test` manifest and fixture resources in there make the CLI
+        # load ZERO policies and still exit 0 — a silently dead gate. That
+        # is what happened between 2026-06-01 (#549) and 2026-08-20; see
+        # docs/operations/incident-2026-08-20-kyverno-apply-gate-dead.md.
+        # The post-run assertion below is the part that cannot rot: it fails
+        # the job whenever the gate evaluated nothing.
+        #
+        # The same `*.tests/` blindness bit the --resource side too: the
+        # `case` arms below are shell globs, where `*` matches `/`, so
+        # `argocd/*/*/resources/*.yaml` also matched fixture files nested in
+        # `<policy>.tests/`. A suite that declares both an input and its
+        # expected patched output describes the same Pod twice; kyverno's
+        # fake client rejects the duplicate by panicking (exit 2), which is
+        # a CI failure with no actionable message. Fixtures are excluded.
+        if: steps.changes.outputs.yaml_present == 'true'
+        run: |
+          set -euo pipefail
+          # Build a NUL-safe argv array for kyverno --resource flags.
+          targets=()
+          while IFS= read -r -d '' f; do
+            [ -f "$f" ] || continue
+            case "$f" in
+              # Kyverno CLI test-suite fixtures are inputs to `kyverno test`,
+              # not cluster resources. Must precede the arms below: `case`
+              # globs are not path-aware, so `argocd/*/*/resources/*.yaml`
+              # matches `.../resources/<policy>.tests/resource.yaml` as well.
+              *.tests/*) continue ;;
+              # The policies themselves also match the generic arm below
+              # (argocd/kyverno/kyverno/resources/*.yaml). Fed as
+              # `--resource` they produce no report rows, so a PR that only
+              # edits a policy trips the 0-results assertion. They are
+              # exercised by `kyverno test` in the next step instead.
+              argocd/kyverno/kyverno/resources/*.yaml) continue ;;
+              argocd/*/*/resources/*.yaml|resources/*.yaml|resources/**/*.yaml)
+                grep -q '^kind:[[:space:]]*SopsSecret' "$f" && continue
+                targets+=("--resource=$f")
+                ;;
+            esac
+          done < /tmp/yaml-changed.nul
+          if [ ${#targets[@]} -eq 0 ]; then
+            echo "no policy-relevant files changed"
+            exit 0
+          fi
+          policies=()
+          find argocd/kyverno/kyverno/resources -maxdepth 1 -type f \
+            -name '*.yaml' -print0 | sort -z > /tmp/kyverno-policies.nul
+          while IFS= read -r -d '' p; do
+            policies+=("$p")
+          done < /tmp/kyverno-policies.nul
+          if [ ${#policies[@]} -eq 0 ]; then
+            echo "::error::no kyverno policy files under argocd/kyverno/kyverno/resources"
+            exit 1
+          fi
+          # The canary (.github/kyverno/canary-pod.yaml) is a compliant Pod
+          # that every Pod-scoped policy matches. Changed resources of kinds
+          # no policy matches (ConfigMap, GlobalNetworkPolicy, RoleBinding,
+          # Service) legitimately yield 0 rows, which tripped the assertion
+          # below on #730/#732/#744 (2026-10-22). With the canary in the run,
+          # 0 rows can only mean the policies did not load.
+          echo "loaded ${#policies[@]} policy file(s), ${#targets[@]} changed resource(s) + canary"
+          rc=0
+          kyverno apply "${policies[@]}" \
+            "${targets[@]}" \
+            --resource=.github/kyverno/canary-pod.yaml \
+            --policy-report \
+            --audit-warn > /tmp/kyverno-apply-report.yaml || rc=$?
+          cat /tmp/kyverno-apply-report.yaml
+          if [ "$rc" -gt 1 ]; then
+            echo "::error::kyverno apply exited $rc (a crash, not a verdict)"
+            exit 1
+          fi
+          if ! python3 -c 'import yaml' 2>/dev/null; then
+            python3 -m pip install --user --break-system-packages \
+              --quiet PyYAML
+          fi
+          # A gate that can evaluate nothing and still pass is not a gate:
+          # the verdict script also fails on a report with no results.
+          python3 scripts/kyverno-apply-verdict.py /tmp/kyverno-apply-report.yaml \
+            "${policies[@]}"
+
+      - name: Kyverno gate rejects violating fixtures
+        # The step above proves the gate evaluated *something*; this one
+        # proves it still *rejects*. Every validate rule of an Enforce-mode
+        # policy must have a fixture under .github/kyverno/violating/
+        # (annotation ci.example.com/expect-fail: <policy>/<rule>), and the
+        # policy report must hold a `fail` row for exactly that rule on that
+        # resource. A widened `exclude:` (e.g. `default`) or a pattern turned
+        # into a no-op therefore fails here (#947).
+        #
+        # `kyverno test` cannot be that guard: on v1.13.5 it accepted any
+        # declared result when the actual one was Excluded and printed
+        # "Want fail, got pass" as a Pass, and v1.19.2 still reports an
+        # excluded resource declared `fail` as a Pass ("Excluded"; checked
+        # 2026-11-23, #2077).
+        #
+        # Fails closed: no report, an unparseable report, an empty one, a
+        # kyverno crash, or an Enforce rule without a fixture are all
+        # failures. The fixtures live under .github/ so neither an
+        # ApplicationSet glob (argocd/*/*/...) nor the --resource selector
+        # above can pick them up. Always runs, like the next step: a policy
+        # change must face its fixtures whatever else the PR touches.
+        run: |
+          set -euo pipefail
+          if ! python3 -c 'import yaml' 2>/dev/null; then
+            python3 -m pip install --user --break-system-packages \
+              --quiet PyYAML
+          fi
+          python3 scripts/check-kyverno-rejects-violations.py
+
+      - name: Kyverno policy tests
+        # Run kyverno test suites for every policy that has a sibling .tests/
+        # directory (e.g. add-job-ttl.tests/ alongside add-job-ttl.yaml).
+        # Each suite exercises the policy against synthetic resources and
+        # declares expected pass/skip/fail outcomes, catching JMESPath nil-
+        # tolerance bugs, anchor semantics, and precondition edge cases that
+        # kubeconform and helm template cannot simulate (see issue #548 for
+        # the class of bug this prevents).
+        #
+        # kyverno is already installed by the "Set up tools" step.
+        # The step always runs (not gated on yaml_present) because a non-YAML
+        # change such as a workflow edit should still validate test suites.
+        # An empty suite inventory is a broken gate, not a successful test run.
+        run: |
+          set -euo pipefail
+          status=0
+          checked=0
+          find argocd -type d -name '*.tests' -print0 | sort -z > /tmp/kyverno-suites.nul
+          while IFS= read -r -d '' d; do
+            checked=$((checked + 1))
+            echo "::group::kyverno test $d"
+            if ! kyverno test "$d" | tee /tmp/kyverno-test.log; then
+              echo "::error::kyverno test suite failed: $d"
+              status=1
+            fi
+            tested=$(awk '/^Test Summary: [0-9]+ tests passed and [0-9]+ tests failed/{
+                            n += $3 + $7
+                          } END{print n+0}' /tmp/kyverno-test.log)
+            if [ "$tested" -eq 0 ]; then
+              echo "::error::kyverno test evaluated zero tests: $d"
+              status=1
+            fi
+            echo "::endgroup::"
+          done < /tmp/kyverno-suites.nul
+          if [ "$checked" -eq 0 ]; then
+            echo "::error::no kyverno test suites found"
+            exit 1
+          fi
+          if [ "$status" -eq 0 ]; then
+            echo "all $checked kyverno test suites passed"
+          fi
+          exit $status

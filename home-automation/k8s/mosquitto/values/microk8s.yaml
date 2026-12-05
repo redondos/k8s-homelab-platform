@@ -1,0 +1,72 @@
+resources:
+  requests:
+    cpu: 10m
+    memory: 32Mi
+  limits:
+    memory: 128Mi
+
+podSecurityContext:
+  seccompProfile:
+    type: RuntimeDefault
+
+# Opt the `data` PVC into Velero's kopia FS-backup path. Without this
+# annotation Velero tries the default VolumeSnapshotLocation
+# (openebs.io/lvm-localpv), no plugin serves it, the backup logs an
+# error, and the broker's retained-message DB (mosquitto.db) never
+# makes it off the node. Volume name (`data`) matches the k8s-at-home
+# common library's PVC name from persistence.data below.
+podAnnotations:
+  backup.velero.io/backup-volumes: data
+
+persistence:
+  data:
+    enabled: true
+    storageClass: nfs
+    accessMode: ReadWriteOnce
+    size: 1Gi
+
+probes:
+  liveness:
+    enabled: true
+    custom: true
+    spec:
+      tcpSocket:
+        port: 1883
+      initialDelaySeconds: 10
+      periodSeconds: 30
+      failureThreshold: 3
+      timeoutSeconds: 5
+  readiness:
+    enabled: true
+    custom: true
+    spec:
+      tcpSocket:
+        port: 1883
+      initialDelaySeconds: 5
+      periodSeconds: 10
+      failureThreshold: 3
+      timeoutSeconds: 5
+  startup:
+    enabled: true
+    custom: true
+    spec:
+      tcpSocket:
+        port: 1883
+      failureThreshold: 10
+      periodSeconds: 5
+
+service:
+  main:
+    ports:
+      mqtt:
+        port: 1883
+
+configMaps:
+  config:
+    enabled: true
+    data:
+      mosquitto.conf: |
+        listener 1883
+        allow_anonymous true
+        persistence true
+        persistence_location /mosquitto/data/

@@ -1,0 +1,234 @@
+# Test resources for disallow-privileged-containers ClusterPolicy.
+# Six edge cases covering all decision branches for the deny-privileged rule.
+---
+# Case 1: valid-pod — no securityContext at all.
+# deny-privileged: pass  (=(securityContext) absent → optional anchor vacuously passes)
+apiVersion: v1
+kind: Pod
+metadata:
+  name: valid-pod
+  namespace: default
+  labels:
+    app: test
+spec:
+  containers:
+    - name: app
+      image: nginx:1.27.4
+      command: ["/bin/sh", "-c", "sleep 3600"]
+---
+# Case 2: explicit-false-pod — securityContext.privileged explicitly set to false.
+# deny-privileged: pass  (false matches =(privileged): false)
+apiVersion: v1
+kind: Pod
+metadata:
+  name: explicit-false-pod
+  namespace: default
+  labels:
+    app: test
+spec:
+  containers:
+    - name: app
+      image: nginx:1.27.4
+      command: ["/bin/sh", "-c", "sleep 3600"]
+      securityContext:
+        privileged: false
+---
+# Case 3: privileged-pod — securityContext.privileged: true.
+# deny-privileged: fail  (true does not match =(privileged): false → blocked in Enforce mode)
+apiVersion: v1
+kind: Pod
+metadata:
+  name: privileged-pod
+  namespace: default
+  labels:
+    app: test
+spec:
+  containers:
+    - name: app
+      image: nginx:1.27.4
+      command: ["/bin/sh", "-c", "sleep 3600"]
+      securityContext:
+        privileged: true
+---
+# Case 4: excluded-system-pod — in kube-system; namespace exclusion → rule skips.
+# deny-privileged: skip  (kube-system is in the namespace exclude list)
+apiVersion: v1
+kind: Pod
+metadata:
+  name: excluded-system-pod
+  namespace: kube-system
+  labels:
+    app: test
+spec:
+  containers:
+    - name: app
+      image: busybox:1.36
+      command: ["/bin/sh", "-c", "sleep 3600"]
+      securityContext:
+        privileged: true
+---
+# Case 5: gpu-device-plugin-pod — in gpu-operator-resources with the matching app label.
+# deny-privileged: skip  (matches second exclude: namespace + label selector)
+apiVersion: v1
+kind: Pod
+metadata:
+  name: gpu-device-plugin-pod
+  namespace: gpu-operator-resources
+  labels:
+    app: nvidia-device-plugin-daemonset
+spec:
+  containers:
+    - name: device-plugin
+      image: nvcr.io/nvidia/k8s-device-plugin:v0.14.5
+      command: ["/bin/sh", "-c", "sleep 3600"]
+      securityContext:
+        privileged: true
+---
+# Case 6: gpu-unlabeled-pod — in gpu-operator-resources but without the matching label.
+# The second exclude rule requires app ∈ the gpu-operator workload list;
+# a pod without one of those labels is NOT exempted.
+# deny-privileged: fail  (not excluded → privileged: true is blocked)
+apiVersion: v1
+kind: Pod
+metadata:
+  name: gpu-unlabeled-pod
+  namespace: gpu-operator-resources
+  labels:
+    app: some-other-workload
+spec:
+  containers:
+    - name: app
+      image: busybox:1.36
+      command: ["/bin/sh", "-c", "sleep 3600"]
+      securityContext:
+        privileged: true
+---
+# Case 7: init-privileged-pod — privileged: true on an initContainer.
+# deny-privileged: fail  (=(initContainers) pattern, #1246)
+apiVersion: v1
+kind: Pod
+metadata:
+  name: init-privileged-pod
+  namespace: default
+  labels:
+    app: test
+spec:
+  initContainers:
+    - name: init
+      image: busybox:1.36
+      command: ["/bin/sh", "-c", "true"]
+      securityContext:
+        privileged: true
+  containers:
+    - name: app
+      image: nginx:1.27.4
+      command: ["/bin/sh", "-c", "sleep 3600"]
+---
+# Case 8: ephemeral-privileged-pod — privileged: true on an ephemeralContainer.
+# deny-privileged: fail  (=(ephemeralContainers) pattern, #1246)
+apiVersion: v1
+kind: Pod
+metadata:
+  name: ephemeral-privileged-pod
+  namespace: default
+  labels:
+    app: test
+spec:
+  containers:
+    - name: app
+      image: nginx:1.27.4
+      command: ["/bin/sh", "-c", "sleep 3600"]
+  ephemeralContainers:
+    - name: debug
+      image: busybox:1.36
+      command: ["/bin/sh", "-c", "true"]
+      securityContext:
+        privileged: true
+---
+# Case 9: gpu-validator-init-pod — the gpu-operator validator: privileged
+# main container AND privileged initContainers. Its label was missing from
+# the exclusion before #1246, so a re-created validator pod was denied.
+# deny-privileged: skip
+apiVersion: v1
+kind: Pod
+metadata:
+  name: gpu-validator-init-pod
+  namespace: gpu-operator-resources
+  labels:
+    app: nvidia-operator-validator
+spec:
+  initContainers:
+    - name: driver-validation
+      image: nvcr.io/nvidia/cloud-native/gpu-operator-validator:v24.6.2
+      command: ["/bin/sh", "-c", "true"]
+      securityContext:
+        privileged: true
+  containers:
+    - name: nvidia-operator-validator
+      image: nvcr.io/nvidia/cloud-native/gpu-operator-validator:v24.6.2
+      command: ["/bin/sh", "-c", "sleep 3600"]
+      securityContext:
+        privileged: true
+---
+# Case 10: gpu-cuda-validator-pod — spawned by the validator at every node
+# boot, privileged main container.
+# deny-privileged: skip
+apiVersion: v1
+kind: Pod
+metadata:
+  name: gpu-cuda-validator-pod
+  namespace: gpu-operator-resources
+  labels:
+    app: nvidia-cuda-validator
+spec:
+  containers:
+    - name: nvidia-cuda-validator
+      image: nvcr.io/nvidia/cloud-native/gpu-operator-validator:v24.6.2
+      command: ["/bin/sh", "-c", "true"]
+      securityContext:
+        privileged: true
+---
+# Case 11: init-privileged-other-ns-gpu-label — the gpu-operator app label
+# outside gpu-operator-resources is NOT exempted (the exclusion is
+# namespace AND selector), and the initContainer is now evaluated.
+# deny-privileged: fail
+apiVersion: v1
+kind: Pod
+metadata:
+  name: init-privileged-other-ns-gpu-label
+  namespace: default
+  labels:
+    app: nvidia-operator-validator
+spec:
+  initContainers:
+    - name: init
+      image: busybox:1.36
+      command: ["/bin/sh", "-c", "true"]
+      securityContext:
+        privileged: true
+  containers:
+    - name: app
+      image: busybox:1.36
+      command: ["/bin/sh", "-c", "sleep 3600"]
+---
+# Case 12: init-unprivileged-pod — initContainer with privileged: false and
+# a container without securityContext.
+# deny-privileged: pass
+apiVersion: v1
+kind: Pod
+metadata:
+  name: init-unprivileged-pod
+  namespace: default
+  labels:
+    app: test
+spec:
+  initContainers:
+    - name: init
+      image: busybox:1.36
+      command: ["/bin/sh", "-c", "true"]
+      securityContext:
+        privileged: false
+  containers:
+    - name: app
+      image: busybox:1.36
+      command: ["/bin/sh", "-c", "sleep 3600"]

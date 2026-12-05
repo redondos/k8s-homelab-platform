@@ -1,0 +1,60 @@
+---
+# omi namespace: the ingest pod receives uploads from ingress-nginx and
+# scrapes from Prometheus, and talks to nothing but DNS. The NFS mount is made
+# by the kubelet on the host, not by the pod, so it needs no egress rule
+# (and Calico could not filter it anyway; ClusterPolicy/omi-nfs-guard does).
+#
+# Peers already allow this traffic: ingress-allow (argocd/ingress) lets
+# ingress-nginx egress to any pod port, observability-allow-scrape-pods lets
+# Prometheus egress to any pod.
+apiVersion: crd.projectcalico.org/v1
+kind: GlobalNetworkPolicy
+metadata:
+  name: omi-allow
+spec:
+  namespaceSelector: kubernetes.io/metadata.name == 'omi'
+  order: 100
+  types:
+    - Egress
+    - Ingress
+  egress:
+    - action: Allow
+      protocol: UDP
+      destination:
+        selector: k8s-app == 'kube-dns'
+        namespaceSelector: kubernetes.io/metadata.name == 'kube-system'
+        ports:
+          - 53
+  ingress:
+    - action: Allow
+      protocol: TCP
+      source:
+        namespaceSelector: kubernetes.io/metadata.name == 'ingress'
+      destination:
+        selector: app.kubernetes.io/name == 'omi-ingest'
+        ports:
+          - 8080
+    - action: Allow
+      protocol: TCP
+      source:
+        namespaceSelector: kubernetes.io/metadata.name == 'observability'
+        selector: app.kubernetes.io/name == 'prometheus'
+      destination:
+        selector: app.kubernetes.io/name == 'omi-ingest'
+        ports:
+          - 9090
+---
+apiVersion: crd.projectcalico.org/v1
+kind: GlobalNetworkPolicy
+metadata:
+  name: omi-deny-rest
+spec:
+  namespaceSelector: kubernetes.io/metadata.name == 'omi'
+  order: 110
+  types:
+    - Egress
+    - Ingress
+  egress:
+    - action: Deny
+  ingress:
+    - action: Deny

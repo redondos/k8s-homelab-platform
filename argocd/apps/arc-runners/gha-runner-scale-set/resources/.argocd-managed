@@ -1,0 +1,2 @@
+# Opt-in marker for the apps-resources ApplicationSet.
+# See argocd/argocd/manifests/applicationset-resources.yaml.

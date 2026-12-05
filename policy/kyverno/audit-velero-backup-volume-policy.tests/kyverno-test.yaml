@@ -1,0 +1,29 @@
+apiVersion: cli.kyverno.io/v1alpha1
+kind: Test
+metadata:
+  name: audit-velero-backup-volume-policy-tests
+policies:
+- ../audit-velero-backup-volume-policy.yaml
+resources:
+- resource.yaml
+results:
+- isValidatingPolicy: true
+  policy: audit-velero-backup-volume-policy
+  kind: Backup
+  resources:
+  - adhoc-with-policy
+  - adhoc-with-policy-capitalized-kind
+  result: pass
+- isValidatingPolicy: true
+  policy: audit-velero-backup-volume-policy
+  kind: Backup
+  resources:
+  - adhoc-no-policy
+  - adhoc-other-policy
+  result: fail
+- isValidatingPolicy: true
+  policy: audit-velero-backup-volume-policy
+  kind: Backup
+  resources:
+  - scheduled-no-policy
+  result: skip

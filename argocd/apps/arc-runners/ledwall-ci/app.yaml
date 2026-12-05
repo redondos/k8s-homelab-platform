@@ -1,0 +1,6 @@
+name: ledwall-ci
+namespace: arc-runners
+helmRepo: ghcr.io/actions/actions-runner-controller-charts
+chart: gha-runner-scale-set
+version: 0.15.1
+valuesPath: argocd/arc-runners/ledwall-ci/values/microk8s.yaml

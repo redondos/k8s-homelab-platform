@@ -1,0 +1,155 @@
+# go2rtc — RTSP relay between the Wyze cameras' native RTSP(S) servers on the
+# Google-WiFi SSID and Frigate.
+#
+# Why a relay pod and not Frigate pulling the camera itself:
+#   - The cameras live on 198.51.100.0/24 behind Google WiFi's NAT; nothing on
+#     the pod network can open a connection to them (Frigate times out). Only a
+#     pod with a `wifi-static` ipvlan leg on the node's wlp6s0 can.
+#   - Putting that leg on Frigate would make every Frigate pod start depend on
+#     the WiFi NIC (it hung for 12 h on 2026-10-07): a Frigate restart during a
+#     WiFi outage would take the wired Hikvision door stations dark too. The
+#     owner chose to keep Frigate off WiFi; this pod is the only thing that
+#     fails when WiFi does.
+#   - go2rtc, not Frigate's ffmpeg, holds the camera connection: Wyze's RTSP
+#     server (SmolRTSP) accepts few concurrent clients and community reports
+#     say ffmpeg talks to it poorly while go2rtc is stable.
+#
+# What this replaced: wyze-bridge (retired 2026-10-25). No Wyze account, no
+# TUTK/P2P session slots, no cloud login, no scheduled restart. Each camera has
+# RTSPS enabled in the Wyze app (Settings -> Advanced Settings -> RTSP) with a
+# per-camera stream pair (docs/services/wyze-cameras.md).
+#
+# A wrong RTSP password makes the camera block this pod's source IP: after a
+# burst of `wrong user/pass` (go2rtc re-dials every ~10 s while Frigate asks)
+# the camera resets every connection from that IP before auth (`EOF`,
+# `connection reset by peer`) while other IPs still get a clean 401. Seen on
+# entrance_cam 2026-10-25 against .243; it outlasted 15 min. Recovery:
+# power-cycle the camera, or move this pod to another free address.
+#
+# Frigate reads rtsp://go2rtc.home-assistant.svc.cluster.local:8554/<camera>.
+# Calico: ai-allow (argocd/ai/litellm/resources/global-network-policy.yaml)
+# permits Frigate -> this pod's 8554; home-assistant-allow already admits ai on
+# 8554 namespace-wide. Camera traffic leaves via eth1, which Calico does not
+# police.
+defaultPodOptions:
+  # Static IPs in use on the wifi-static attachment: .240 home-assistant,
+  # .242 led-visualsgen (ns visuals); this is .241 (wyze-bridge's until its
+  # 2026-10-25 retirement; .243 was used for a day and is blocked by
+  # entrance_cam, see above) — keep docs/infrastructure/multus-troubleshooting.md
+  # in step.
+  # Deliberately NO "gateway" (same reasoning as led-visualsgen): eth1 carries
+  # only the connected 198.51.100.0/24 route, eth0 keeps the default route and
+  # every cluster path, so no update-routes init container is needed.
+  annotations:
+    k8s.v1.cni.cncf.io/networks: |
+      [
+        {
+          "name": "wifi-static",
+          "namespace": "home-assistant",
+          "interface": "eth1",
+          "ips": ["198.51.100.241/24"]
+        }
+      ]
+  securityContext:
+    runAsNonRoot: true
+    runAsUser: 65534
+    runAsGroup: 65534
+    seccompProfile:
+      type: RuntimeDefault
+
+controllers:
+  go2rtc:
+    # Recreate: the static eth1 address can only be held by one pod at a time
+    # (multus-troubleshooting.md, "address already in use").
+    strategy: Recreate
+    annotations:
+      reloader.stakater.com/auto: "true"
+    containers:
+      app:
+        image:
+          # 1.9.15 (published 2026-10-25), taken after the cooldown. Bump tag +
+          # digest together.
+          repository: alexxit/go2rtc
+          tag: "1.9.15@sha256:e098de5c2f8040dc3d4784ed2d5cfdac3b0979f9349afe587ef6a670a14b9f4d"
+        envFrom:
+          # SopsSecrets in argocd/home-assistant/go2rtc/secrets/, one per
+          # camera (each camera has its own RTSP pair, set in the Wyze app).
+          # Passwords are stored URL-encoded: they are spliced into a URL.
+          - secretRef:
+              name: wyze-rtsp-credentials
+          - secretRef:
+              name: wyze-office-rtsp-credentials
+        securityContext:
+          allowPrivilegeEscalation: false
+          readOnlyRootFilesystem: true
+          capabilities:
+            drop: ["ALL"]
+        probes:
+          # Process health only. A dead camera is not a reason to restart the
+          # relay: go2rtc re-dials the source on the next consumer request, and
+          # Frigate reconnects every few seconds. Camera health is watched by
+          # FrigateCameraNoFrames (frigate_camera_fps == 0 for 10 m).
+          liveness:
+            enabled: true
+            custom: true
+            spec:
+              httpGet:
+                path: /api
+                port: 1984
+              periodSeconds: 30
+              failureThreshold: 3
+              timeoutSeconds: 5
+          readiness:
+            enabled: true
+            custom: true
+            spec:
+              tcpSocket:
+                port: 8554
+              periodSeconds: 10
+        resources:
+          requests:
+            cpu: 20m
+            memory: 64Mi
+          limits:
+            cpu: 500m
+            memory: 256Mi
+
+configMaps:
+  config:
+    data:
+      go2rtc.yaml: |
+        log:
+          level: info
+        api:
+          listen: ":1984"
+        rtsp:
+          listen: ":8554"
+        # No WebRTC/SRTP/HomeKit consumers here; Frigate does its own restream.
+        webrtc:
+          listen: ""
+        srtp:
+          listen: ""
+        streams:
+          # Wyze Cam Pan V3s, firmware 4.50.17.25, native RTSPS (2026-10-25).
+          # rtspx = RTSPS without certificate verification (self-signed cert).
+          # Measured on both: H.264 1920x1080 @ 20 fps + G.711 A-law 8 kHz.
+          entrance_cam: "rtspx://${WYZE_ENTRANCE_RTSP_USER}:${WYZE_ENTRANCE_RTSP_PASSWORD}@198.51.100.194:322/stream0"
+          office_cam: "rtspx://${WYZE_OFFICE_RTSP_USER}:${WYZE_OFFICE_RTSP_PASSWORD}@198.51.100.106:322/stream0"
+
+persistence:
+  config:
+    type: configMap
+    identifier: config
+    globalMounts:
+      - path: /config/go2rtc.yaml
+        subPath: go2rtc.yaml
+        readOnly: true
+
+service:
+  app:
+    controller: go2rtc
+    ports:
+      rtsp:
+        port: 8554
+      http:
+        port: 1984

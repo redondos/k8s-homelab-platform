@@ -1,0 +1,448 @@
+# Deployed copy of argocd/observability/grafana/dashboards/omi-ingest-dashboard.json
+# (edit both together). Lives with the app it describes; the Grafana sidecar
+# discovers grafana_dashboard ConfigMaps in every namespace.
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: omi-ingest-dashboard
+  namespace: omi
+  labels:
+    grafana_dashboard: "1"
+    app.kubernetes.io/name: omi-ingest
+    app.kubernetes.io/part-of: omi
+data:
+  omi-ingest-dashboard.json: |-
+    {
+      "title": "Omi ingest",
+      "uid": "omi-ingest",
+      "tags": [
+        "omi"
+      ],
+      "timezone": "browser",
+      "schemaVersion": 39,
+      "version": 1,
+      "editable": true,
+      "graphTooltip": 1,
+      "time": {
+        "from": "now-24h",
+        "to": "now"
+      },
+      "refresh": "1m",
+      "templating": {
+        "list": [
+          {
+            "name": "pod",
+            "label": "pod",
+            "type": "query",
+            "datasource": "Prometheus",
+            "query": "label_values(omi_ingest_chunks_total{namespace=\"omi\"}, pod)",
+            "refresh": 2,
+            "includeAll": true,
+            "multi": true,
+            "current": {
+              "text": "All",
+              "value": "$__all"
+            },
+            "allValue": ".*"
+          }
+        ]
+      },
+      "annotations": {
+        "list": []
+      },
+      "panels": [
+        {
+          "id": 1,
+          "type": "stat",
+          "title": "Audio stored, last 24h",
+          "datasource": "Prometheus",
+          "gridPos": {
+            "x": 0,
+            "y": 0,
+            "w": 6,
+            "h": 5
+          },
+          "fieldConfig": {
+            "defaults": {
+              "unit": "s",
+              "thresholds": {
+                "mode": "absolute",
+                "steps": [
+                  {
+                    "color": "green",
+                    "value": null
+                  }
+                ]
+              }
+            },
+            "overrides": []
+          },
+          "options": {
+            "reduceOptions": {
+              "calcs": [
+                "lastNotNull"
+              ]
+            },
+            "colorMode": "value"
+          },
+          "targets": [
+            {
+              "datasource": "Prometheus",
+              "expr": "sum(increase(omi_ingest_audio_seconds_total{namespace=\"omi\",pod=~\"$pod\"}[24h]))",
+              "refId": "A"
+            }
+          ]
+        },
+        {
+          "id": 2,
+          "type": "stat",
+          "title": "Since last chunk",
+          "datasource": "Prometheus",
+          "gridPos": {
+            "x": 6,
+            "y": 0,
+            "w": 6,
+            "h": 5
+          },
+          "fieldConfig": {
+            "defaults": {
+              "unit": "s",
+              "thresholds": {
+                "mode": "absolute",
+                "steps": [
+                  {
+                    "color": "green",
+                    "value": null
+                  },
+                  {
+                    "color": "orange",
+                    "value": 3600
+                  },
+                  {
+                    "color": "red",
+                    "value": 21600
+                  }
+                ]
+              }
+            },
+            "overrides": []
+          },
+          "options": {
+            "reduceOptions": {
+              "calcs": [
+                "lastNotNull"
+              ]
+            },
+            "colorMode": "value"
+          },
+          "targets": [
+            {
+              "datasource": "Prometheus",
+              "expr": "time() - max(omi_ingest_last_chunk_timestamp_seconds{namespace=\"omi\",pod=~\"$pod\"})",
+              "refId": "A"
+            }
+          ]
+        },
+        {
+          "id": 3,
+          "type": "stat",
+          "title": "Rejected chunks, last 24h",
+          "datasource": "Prometheus",
+          "gridPos": {
+            "x": 12,
+            "y": 0,
+            "w": 6,
+            "h": 5
+          },
+          "fieldConfig": {
+            "defaults": {
+              "unit": "short",
+              "thresholds": {
+                "mode": "absolute",
+                "steps": [
+                  {
+                    "color": "green",
+                    "value": null
+                  },
+                  {
+                    "color": "orange",
+                    "value": 1
+                  },
+                  {
+                    "color": "red",
+                    "value": 20
+                  }
+                ]
+              }
+            },
+            "overrides": []
+          },
+          "options": {
+            "reduceOptions": {
+              "calcs": [
+                "lastNotNull"
+              ]
+            },
+            "colorMode": "value"
+          },
+          "targets": [
+            {
+              "datasource": "Prometheus",
+              "expr": "sum(increase(omi_ingest_chunks_total{namespace=\"omi\",pod=~\"$pod\",result=~\"unauthorized|invalid|too_large\"}[24h]))",
+              "refId": "A"
+            }
+          ]
+        },
+        {
+          "id": 4,
+          "type": "stat",
+          "title": "Storage errors, last 24h",
+          "datasource": "Prometheus",
+          "gridPos": {
+            "x": 18,
+            "y": 0,
+            "w": 6,
+            "h": 5
+          },
+          "fieldConfig": {
+            "defaults": {
+              "unit": "short",
+              "thresholds": {
+                "mode": "absolute",
+                "steps": [
+                  {
+                    "color": "green",
+                    "value": null
+                  },
+                  {
+                    "color": "red",
+                    "value": 1
+                  }
+                ]
+              }
+            },
+            "overrides": []
+          },
+          "options": {
+            "reduceOptions": {
+              "calcs": [
+                "lastNotNull"
+              ]
+            },
+            "colorMode": "value"
+          },
+          "targets": [
+            {
+              "datasource": "Prometheus",
+              "expr": "sum(increase(omi_ingest_chunks_total{namespace=\"omi\",pod=~\"$pod\",result=\"error\"}[24h]))",
+              "refId": "A"
+            }
+          ]
+        },
+        {
+          "id": 5,
+          "type": "timeseries",
+          "title": "Chunks by result (per minute)",
+          "datasource": "Prometheus",
+          "gridPos": {
+            "x": 0,
+            "y": 5,
+            "w": 12,
+            "h": 8
+          },
+          "fieldConfig": {
+            "defaults": {
+              "unit": "short"
+            },
+            "overrides": []
+          },
+          "options": {
+            "legend": {
+              "displayMode": "list",
+              "placement": "bottom"
+            }
+          },
+          "targets": [
+            {
+              "datasource": "Prometheus",
+              "expr": "sum by (result) (rate(omi_ingest_chunks_total{namespace=\"omi\",pod=~\"$pod\"}[5m])) * 60",
+              "legendFormat": "{{result}}",
+              "refId": "A"
+            }
+          ]
+        },
+        {
+          "id": 6,
+          "type": "timeseries",
+          "title": "Audio stored (seconds per minute)",
+          "datasource": "Prometheus",
+          "gridPos": {
+            "x": 12,
+            "y": 5,
+            "w": 12,
+            "h": 8
+          },
+          "fieldConfig": {
+            "defaults": {
+              "unit": "short"
+            },
+            "overrides": []
+          },
+          "options": {
+            "legend": {
+              "displayMode": "list",
+              "placement": "bottom"
+            }
+          },
+          "targets": [
+            {
+              "datasource": "Prometheus",
+              "expr": "sum(rate(omi_ingest_audio_seconds_total{namespace=\"omi\",pod=~\"$pod\"}[5m])) * 60",
+              "legendFormat": "audio s/min",
+              "refId": "A"
+            }
+          ]
+        },
+        {
+          "id": 7,
+          "type": "timeseries",
+          "title": "Encrypted bytes stored (per second)",
+          "datasource": "Prometheus",
+          "gridPos": {
+            "x": 0,
+            "y": 13,
+            "w": 12,
+            "h": 8
+          },
+          "fieldConfig": {
+            "defaults": {
+              "unit": "Bps"
+            },
+            "overrides": []
+          },
+          "options": {
+            "legend": {
+              "displayMode": "list",
+              "placement": "bottom"
+            }
+          },
+          "targets": [
+            {
+              "datasource": "Prometheus",
+              "expr": "sum(rate(omi_ingest_bytes_total{namespace=\"omi\",pod=~\"$pod\"}[5m]))",
+              "legendFormat": "bytes/s",
+              "refId": "A"
+            }
+          ]
+        },
+        {
+          "id": 8,
+          "type": "timeseries",
+          "title": "Last chunk age by device",
+          "datasource": "Prometheus",
+          "gridPos": {
+            "x": 12,
+            "y": 13,
+            "w": 12,
+            "h": 8
+          },
+          "fieldConfig": {
+            "defaults": {
+              "unit": "s"
+            },
+            "overrides": []
+          },
+          "options": {
+            "legend": {
+              "displayMode": "list",
+              "placement": "bottom"
+            }
+          },
+          "targets": [
+            {
+              "datasource": "Prometheus",
+              "expr": "time() - omi_ingest_last_chunk_timestamp_seconds{namespace=\"omi\",pod=~\"$pod\"}",
+              "legendFormat": "{{device}}",
+              "refId": "A"
+            }
+          ]
+        },
+        {
+          "id": 9,
+          "type": "timeseries",
+          "title": "Pendant battery",
+          "description": "Battery level from the phone's heartbeats; shaded while the pendant is on its charger. Firmware 3.0.19 freezes the level while charging (it stops updating above 4200 mV), so the line is flat there.",
+          "datasource": "Prometheus",
+          "timeFrom": "7d",
+          "gridPos": {
+            "x": 0,
+            "y": 21,
+            "w": 24,
+            "h": 8
+          },
+          "fieldConfig": {
+            "defaults": {
+              "unit": "percent",
+              "min": 0,
+              "max": 100,
+              "custom": {
+                "lineWidth": 2,
+                "spanNulls": false
+              }
+            },
+            "overrides": [
+              {
+                "matcher": {
+                  "id": "byFrameRefID",
+                  "options": "B"
+                },
+                "properties": [
+                  {
+                    "id": "custom.lineWidth",
+                    "value": 0
+                  },
+                  {
+                    "id": "custom.fillOpacity",
+                    "value": 25
+                  },
+                  {
+                    "id": "custom.lineInterpolation",
+                    "value": "stepAfter"
+                  },
+                  {
+                    "id": "color",
+                    "value": {
+                      "mode": "fixed",
+                      "fixedColor": "green"
+                    }
+                  }
+                ]
+              }
+            ]
+          },
+          "options": {
+            "legend": {
+              "displayMode": "list",
+              "placement": "bottom"
+            },
+            "tooltip": {
+              "mode": "multi"
+            }
+          },
+          "targets": [
+            {
+              "datasource": "Prometheus",
+              "expr": "max by (device) (omi_ingest_pendant_battery_percent{namespace=\"omi\"})",
+              "legendFormat": "{{device}} battery",
+              "refId": "A"
+            },
+            {
+              "datasource": "Prometheus",
+              "expr": "max by (device) (omi_ingest_pendant_charging{namespace=\"omi\"}) * 100",
+              "legendFormat": "{{device}} charging",
+              "refId": "B"
+            }
+          ]
+        }
+      ]
+    }

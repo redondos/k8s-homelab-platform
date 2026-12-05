@@ -1,0 +1,36 @@
+# omi-dashboard's paths. omi-allow (argocd/omi/omi-ingest) gives every omi pod
+# DNS, and omi-deny-rest (order 110) denies everything below.
+#
+# ingress-nginx -> omi-dashboard :8080 (LAN and, via cloudflared's wildcard
+# route to the ingress Service, the tunnel). ingress-allow already lets
+# ingress-nginx egress to any pod port.
+# omi-dashboard -> Prometheus :9090 (status, battery history, alerts, gap
+# causes). observability-allow admits :9090 from any source.
+apiVersion: crd.projectcalico.org/v1
+kind: GlobalNetworkPolicy
+metadata:
+  name: omi-dashboard-allow
+spec:
+  namespaceSelector: kubernetes.io/metadata.name == 'omi'
+  selector: app.kubernetes.io/name == 'omi-dashboard'
+  order: 100
+  types:
+    - Egress
+    - Ingress
+  egress:
+    - action: Allow
+      protocol: TCP
+      destination:
+        namespaceSelector: kubernetes.io/metadata.name == 'observability'
+        selector: app.kubernetes.io/name == 'prometheus'
+        ports:
+          - 9090
+  ingress:
+    - action: Allow
+      protocol: TCP
+      source:
+        namespaceSelector: kubernetes.io/metadata.name == 'ingress'
+        selector: app.kubernetes.io/name == 'ingress-nginx'
+      destination:
+        ports:
+          - 8080

@@ -1,0 +1,101 @@
+# Hourly end-to-end canary (docs/services/omi.md, "Canary"): sends a
+# synthetic two-voice chunk from device `canary` through ingress-nginx to
+# omi-ingest, then waits for omi-worker's transcript under canary/ and checks
+# two speakers and the expected words. Covers ingress-nginx, ingest, worker
+# and the speech pod; not the Cloudflare tunnel or Access (omi.example.home
+# never leaves the LAN). OmiCanaryStale (prometheusrule.yaml) reads the last
+# success, so keep the schedule in step with it.
+apiVersion: batch/v1
+kind: CronJob
+metadata:
+  name: omi-canary
+  namespace: omi
+  labels:
+    app.kubernetes.io/name: omi-canary
+    app.kubernetes.io/part-of: omi
+spec:
+  schedule: "23 * * * *"
+  concurrencyPolicy: Forbid
+  successfulJobsHistoryLimit: 1
+  failedJobsHistoryLimit: 3
+  jobTemplate:
+    spec:
+      backoffLimit: 0
+      activeDeadlineSeconds: 900
+      ttlSecondsAfterFinished: 86400
+      template:
+        metadata:
+          labels:
+            app.kubernetes.io/name: omi-canary
+            app.kubernetes.io/part-of: omi
+        spec:
+          restartPolicy: Never
+          automountServiceAccountToken: false
+          enableServiceLinks: false
+          securityContext:
+            runAsNonRoot: true
+            runAsUser: 10001
+            runAsGroup: 10001
+            # Group-owns the token file (mode 0440) so uid 10001 can read it.
+            fsGroup: 10001
+            fsGroupChangePolicy: OnRootMismatch
+            seccompProfile:
+              type: RuntimeDefault
+          containers:
+            - name: canary
+              image: docker.example.home/omi-ingest:0.4.0
+              imagePullPolicy: IfNotPresent
+              command:
+                - python
+                - /app/canary.py
+                - --url
+                - http://omi.example.home
+                - --token-file
+                - /etc/omi-canary/device-canary
+                - --pubkey
+                - $(OMI_INGEST_PUBKEY)
+                - --canary-dir
+                - /canary
+                - --timeout
+                - "600"
+              env:
+                - name: OMI_INGEST_PUBKEY
+                  valueFrom:
+                    configMapKeyRef:
+                      name: omi-canary
+                      key: ingest-pubkey
+              securityContext:
+                allowPrivilegeEscalation: false
+                readOnlyRootFilesystem: true
+                capabilities:
+                  drop:
+                    - ALL
+              resources:
+                requests:
+                  cpu: 10m
+                  memory: 32Mi
+                limits:
+                  cpu: 200m
+                  memory: 128Mi
+              volumeMounts:
+                - name: token
+                  mountPath: /etc/omi-canary
+                  readOnly: true
+                - name: canary
+                  mountPath: /canary
+                  subPath: canary
+                  readOnly: true
+          volumes:
+            # Only the canary's own key, not the ingest private key or the
+            # phone's token that share this secret.
+            - name: token
+              secret:
+                secretName: omi-ingest
+                defaultMode: 0440
+                items:
+                  - key: device-canary
+                    path: device-canary
+            - name: canary
+              persistentVolumeClaim:
+                claimName: omi-data
+                readOnly: true

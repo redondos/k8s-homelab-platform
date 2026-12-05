@@ -1,0 +1,27 @@
+---
+# entrance-counter -> go2rtc RTSP (8554). home-assistant-deny-private
+# (order 50, argocd/home-assistant/home-assistant/resources/) drops pod-IP
+# traffic on any port not in its notPorts, and 8554 is not there, so this
+# allow must run first. The ingress side is already open: home-assistant-allow
+# admits intra-namespace traffic on 8554.
+#
+# Everything else this pod needs is covered by the namespace policies:
+# Mosquitto 1883 (notPorts + home-assistant-allow egress/ingress) and DNS.
+apiVersion: crd.projectcalico.org/v1
+kind: GlobalNetworkPolicy
+metadata:
+  name: home-assistant-allow-entrance-counter
+spec:
+  namespaceSelector: kubernetes.io/metadata.name == 'home-assistant'
+  selector: app.kubernetes.io/name == 'entrance-counter'
+  order: 44
+  types:
+    - Egress
+  egress:
+    - action: Allow
+      protocol: TCP
+      destination:
+        selector: app.kubernetes.io/name == 'go2rtc'
+        namespaceSelector: kubernetes.io/metadata.name == 'home-assistant'
+        ports:
+          - 8554

@@ -1,0 +1,6 @@
+name: bitcoin-core
+namespace: bitcoin
+helmRepo: https://charts.hiro.so/hirosystems
+chart: bitcoin-core
+version: 2.1.7
+valuesPath: argocd/bitcoin/bitcoin-core/values/microk8s.yaml

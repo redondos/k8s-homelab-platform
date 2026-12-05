@@ -1,0 +1,91 @@
+---
+# Policy 0: Allow egress to Kubernetes API server (must precede deny-private)
+# Velero uses the kube API for resource discovery, backup, and restore operations.
+apiVersion: crd.projectcalico.org/v1
+kind: GlobalNetworkPolicy
+metadata:
+  name: velero-allow-kube-api
+spec:
+  namespaceSelector: kubernetes.io/metadata.name == 'velero'
+  order: 40
+  types:
+    - Egress
+  egress:
+    - action: Allow
+      protocol: TCP
+      destination:
+        nets:
+          - 198.51.100.3/32
+        ports:
+          - 16443
+---
+# Policy A: Deny all TCP to private networks (defense-in-depth)
+# Velero only needs to reach MinIO (in the minio namespace) and the kube
+# API — both whitelisted above and below. This blocks lateral movement
+# to other cluster services if the velero pod is compromised.
+# DNS (port 53) is exempted so kube-dns resolution works.
+# MinIO S3 API (port 9000) is exempted because it resolves to a cluster IP.
+apiVersion: crd.projectcalico.org/v1
+kind: GlobalNetworkPolicy
+metadata:
+  name: velero-deny-private
+spec:
+  namespaceSelector: kubernetes.io/metadata.name == 'velero'
+  order: 50
+  types:
+    - Egress
+  egress:
+    - action: Deny
+      protocol: TCP
+      destination:
+        nets:
+          - 10.0.0.0/8
+          - 172.16.0.0/12
+          - 192.168.0.0/16
+        notPorts:
+          - 53
+          - 9000
+---
+# Policy B: Allowlist for approved traffic
+#
+# Egress:
+#   - DNS (kube-dns via UDP)
+#   - MinIO S3 API (port 9000) for backup storage
+#
+# Ingress:
+#   - Prometheus metrics scraping from observability namespace
+apiVersion: crd.projectcalico.org/v1
+kind: GlobalNetworkPolicy
+metadata:
+  name: velero-allow
+spec:
+  namespaceSelector: kubernetes.io/metadata.name == 'velero'
+  order: 100
+  types:
+    - Egress
+    - Ingress
+  egress:
+    # DNS resolution
+    - action: Allow
+      protocol: UDP
+      destination:
+        selector: k8s-app == 'kube-dns'
+        namespaceSelector: kubernetes.io/metadata.name == 'kube-system'
+        ports:
+          - 53
+    # MinIO S3 API — backup storage backend
+    - action: Allow
+      protocol: TCP
+      destination:
+        namespaceSelector: kubernetes.io/metadata.name == 'minio'
+        ports:
+          - 9000
+  ingress:
+    # Prometheus metrics scraping (velero ServiceMonitor)
+    - action: Allow
+      protocol: TCP
+      source:
+        namespaceSelector: kubernetes.io/metadata.name == 'observability'
+      destination:
+        ports:
+          - 8085
